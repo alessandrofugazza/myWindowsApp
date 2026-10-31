@@ -33,6 +33,10 @@
 #include <windows.h>
 #include "Models/dogownerrating.h"
 
+namespace {
+constexpr int kTaskIntervalMinutes = 25;
+}
+
 // constructor
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -133,12 +137,11 @@ MainWindow::MainWindow(QWidget *parent)
             this,
             [this]()
             {
-                qDebug() << "current minutes for task chance:" << currentTaskIntervalMinutes;
-                qDebug() << "base minutes for task chance:" << baseTaskMinutes;
+                qDebug() << "fixed minutes for task chance:" << kTaskIntervalMinutes;
 
                 chanceStartTime =
                     QDateTime::currentDateTime().addSecs(
-                        -(currentTaskIntervalMinutes * 60)
+                        -(kTaskIntervalMinutes * 60)
                         );
 
                 doTaskTriggeredStuff();
@@ -925,11 +928,7 @@ double MainWindow::calculateCurrentTaskChance() const
     if (!chanceStartTime.isValid())
         return 0.0;
 
-    // IMPROVE make this a const or a setting
-    double maxSeconds =
-        static_cast<double>(
-            currentTaskIntervalMinutes
-            ) * 60.0;
+    const double maxSeconds = static_cast<double>(kTaskIntervalMinutes) * 60.0;
 
     qDebug() << maxSeconds;
 
@@ -975,19 +974,10 @@ void MainWindow::doTaskTriggeredStuff()
     if (taskIsTriggered)
         return;
 
-    bool isTask = QRandomGenerator::global()->bounded(2) == 0;
     taskIsTriggered = true;
 
-    if (isTask)
-    {
-        ui->currentChanceLbl->setText("Task triggered!");
-        ui->taskIsDoneBtn->setText("TASK COMPLETED");
-    }
-    else
-    {
-        ui->currentChanceLbl->setText("Move topic triggered!");
-        ui->taskIsDoneBtn->setText("MOVE TOPIC");
-    }
+    ui->currentChanceLbl->setText("Task triggered!");
+    ui->taskIsDoneBtn->setText("TASK COMPLETED");
 
     ui->chanceProgressBar->setValue(100);
     ui->taskIsDoneBtn->setEnabled(true);
@@ -1128,11 +1118,8 @@ void MainWindow::readSettings()
 
     // CHECK why are we doing logic here? instead of just reading, and handle logic to function so it is reusable
 
-    currentTaskIntervalMinutes =
-        settings.value(
-                    "taskIntervalMinutes",
-                    baseTaskMinutes
-                    ).toInt();
+    // Ignore any previously saved variable interval.
+    currentTaskIntervalMinutes = kTaskIntervalMinutes;
 
     ui->currentTaskMinutesLbl->setText(
         QString("%1").arg(currentTaskIntervalMinutes)
@@ -1171,11 +1158,10 @@ void MainWindow::readSettings()
 
     if (taskIsTriggered)
     {
-        QString taskTriggerLabel = settings.value("taskTrigger/label", "Task triggered!").toString();
-        QString taskTriggerButtonText = settings.value("taskTrigger/buttonText", "TASK COMPLETED").toString();
-        ui->currentChanceLbl->setText(taskTriggerLabel);
+        // Normalize old saved "Move topic" triggers to tasks.
+        ui->currentChanceLbl->setText("Task triggered!");
         ui->chanceProgressBar->setValue(100);
-        ui->taskIsDoneBtn->setText(taskTriggerButtonText);
+        ui->taskIsDoneBtn->setText("TASK COMPLETED");
         ui->taskIsDoneBtn->setEnabled(true);
     }
     else
@@ -1208,7 +1194,7 @@ void MainWindow::writeSettings()
 
     settings.setValue(
         "taskIntervalMinutes",
-        currentTaskIntervalMinutes
+        kTaskIntervalMinutes
         );
 
     settings.setValue("studyNotes", ui->studyNotes->toPlainText());
@@ -1366,9 +1352,10 @@ void MainWindow::onTaskIsDoneBtnClicked()
     ui->taskIsDoneBtn->setEnabled(false);
     ui->taskIsDoneBtn->setText("TASK COMPLETED");
     updateCurrentChanceLabel();
-    currentTaskIntervalMinutes+=5;
+    // The task interval is always 25 minutes, including after completion.
+    currentTaskIntervalMinutes = kTaskIntervalMinutes;
     ui->currentTaskMinutesLbl->setText(
-        QString("%1").arg(currentTaskIntervalMinutes)
+        QString::number(kTaskIntervalMinutes)
         );
     writeSettings();
 }
@@ -1428,7 +1415,8 @@ void MainWindow::onResetTopicsBtnClicked()
     ui->totalTodayLbl->setText("0");
     ui->taskDoneAmountSb->setValue(0);
     ui->workoutMinutesSb->setValue(0);
-    currentTaskIntervalMinutes = baseTaskMinutes;
+    currentTaskIntervalMinutes = kTaskIntervalMinutes;
+    ui->currentTaskMinutesLbl->setText(QString::number(kTaskIntervalMinutes));
     resetChanceTimer();
 
     QList<QPushButton*> buttons = findChildren<QPushButton*>();
