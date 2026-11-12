@@ -21,6 +21,7 @@
 #include <QString>
 #include <QStringList>
 #include <QSystemTrayIcon>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QSet>
@@ -457,6 +458,15 @@ MainWindow::MainWindow(QWidget *parent)
     {
         btn->setCursor(Qt::PointingHandCursor);
     }
+
+    // Check the elapsed time every second, even when the window is not active.
+    // The task triggers once 25 minutes have passed since chanceStartTime.
+    QTimer *taskTimer = new QTimer(this);
+    connect(taskTimer, &QTimer::timeout, this, [this]()
+            {
+                checkTaskWithChance();
+            });
+    taskTimer->start(1000);
 }
 
 // *****************************************************************************************************************
@@ -919,10 +929,10 @@ void MainWindow::finishCurrentStudy()
 }
 
 // *****************************************************************************************************************
-// TASK CHANCE
+// TASK TIMER
 // *****************************************************************************************************************
 
-// This function calculates the current chance of triggering the task based on the elapsed time since chanceStartTime. 0 to 1.
+// Returns elapsed progress toward the fixed 25-minute task trigger, from 0 to 1.
 double MainWindow::calculateCurrentTaskChance() const
 {
     if (!chanceStartTime.isValid())
@@ -930,15 +940,13 @@ double MainWindow::calculateCurrentTaskChance() const
 
     const double maxSeconds = static_cast<double>(kTaskIntervalMinutes) * 60.0;
 
-    qDebug() << maxSeconds;
-
     double elapsedSeconds = chanceStartTime.secsTo(QDateTime::currentDateTime());
     double progress = elapsedSeconds / maxSeconds;
     progress = qBound(0.0, progress, 1.0);
     return progress;
 }
 
-// This function checks if the task should be triggered based on the current chance and updates the UI accordingly. It is called when the main window is activated and when the chance timer is reset.
+// Trigger the task at 25 minutes; otherwise refresh the progress display.
 void MainWindow::checkTaskWithChance()
 {
     if (taskIsTriggered)
@@ -952,20 +960,16 @@ void MainWindow::checkTaskWithChance()
         return;
     }
 
-    double chance = calculateCurrentTaskChance();
+    double progress = calculateCurrentTaskChance();
 
-    if (chance >= 1.0)
+    if (progress >= 1.0)
     {
         doTaskTriggeredStuff();
         return;
     }
 
-    double roll = QRandomGenerator::global()->generateDouble();
-
-    if (roll < chance)
-        doTaskTriggeredStuff();
-    else
-        updateCurrentChanceLabel();
+    // No random rolls: the task triggers only when the full 25 minutes have passed.
+    updateCurrentChanceLabel();
 }
 
 // This function updates the UI to reflect that the task has been triggered, including setting the appropriate label text, enabling the task completion button, and saving the state to settings.
@@ -985,7 +989,7 @@ void MainWindow::doTaskTriggeredStuff()
     writeSettings();
 }
 
-// This function updates the current chance label and progress bar based on the calculated chance. If the task is already triggered, it ensures the task completion button is enabled.
+// Show elapsed progress toward the next fixed task trigger.
 void MainWindow::updateCurrentChanceLabel()
 {
     if (taskIsTriggered)
@@ -996,12 +1000,12 @@ void MainWindow::updateCurrentChanceLabel()
         return;
     }
 
-    double chance = calculateCurrentTaskChance();
+    double progress = calculateCurrentTaskChance();
 
-    ui->currentChanceLbl->setText(QString("%1%").arg(chance * 100, 0, 'f', 1));
-    ui->chanceProgressBar->setValue(static_cast<int>(chance * 100));
+    ui->currentChanceLbl->setText(QString("%1%").arg(progress * 100, 0, 'f', 1));
+    ui->chanceProgressBar->setValue(static_cast<int>(progress * 100));
 
-    if (chance >= 1.0)
+    if (progress >= 1.0)
         doTaskTriggeredStuff();
 }
 
