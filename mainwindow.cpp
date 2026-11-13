@@ -147,90 +147,6 @@ MainWindow::MainWindow(QWidget *parent)
 
                 doTaskTriggeredStuff();
 
-                qDebug() << "progressIsBeingTracked:" << progressIsBeingTracked;
-
-                QList<QPushButton*> buttons = findChildren<QPushButton*>();
-
-                // loops through study btns to find the one being tracked and selected (if any), then prints debug info about it
-                for (QPushButton *btn : std::as_const(buttons))
-                {
-                    if (!btn->property("trackedColorButton").toBool())
-                        continue;
-
-                    if (!btn->property("selected").toBool())
-                        continue;
-
-                    QDateTime lastClicked =
-                        btn->property("lastClicked").toDateTime();
-
-                    QDateTime now =
-                        QDateTime::currentDateTime();
-
-                    qint64 pausedSeconds =
-                        btn->property("pausedSeconds").toLongLong();
-
-                    bool isPaused =
-                        btn->property("isPaused").toBool();
-
-                    QDateTime pauseStartedAt =
-                        btn->property("pauseStartedAt").toDateTime();
-
-                    qint64 pausedSecondsIncludingCurrentPause =
-                        pausedSeconds;
-
-                    if (isPaused && pauseStartedAt.isValid())
-                    {
-                        qint64 currentPauseSeconds =
-                            pauseStartedAt.secsTo(now);
-
-                        if (currentPauseSeconds < 0)
-                            currentPauseSeconds = 0;
-
-                        pausedSecondsIncludingCurrentPause += currentPauseSeconds;
-                    }
-
-                    qint64 rawSeconds =
-                        lastClicked.isValid()
-                            ? lastClicked.secsTo(now)
-                            : 0;
-
-                    qint64 activeSeconds =
-                        rawSeconds - pausedSecondsIncludingCurrentPause;
-
-                    if (activeSeconds < 0)
-                        activeSeconds = 0;
-
-                    qDebug() << "Selected topic debug:"
-                             << btn->objectName();
-
-                    qDebug() << "isPaused:"
-                             << isPaused;
-
-                    qDebug() << "lastClicked:"
-                             << lastClicked.toString("yyyy-MM-dd HH:mm:ss");
-
-                    qDebug() << "pauseStartedAt:"
-                             << pauseStartedAt.toString("yyyy-MM-dd HH:mm:ss");
-
-                    qDebug() << "stored pausedSeconds:"
-                             << pausedSeconds;
-
-                    qDebug() << "pausedSeconds including current pause:"
-                             << pausedSecondsIncludingCurrentPause;
-
-                    qDebug() << "rawSeconds since lastClicked:"
-                             << rawSeconds;
-
-                    qDebug() << "activeSeconds excluding pauses:"
-                             << activeSeconds;
-
-                    qDebug() << "cumulativeSeconds:"
-                             << btn->property("cumulativeSeconds").toLongLong();
-
-                    return;
-                }
-
-                qDebug() << "No selected tracked topic found";
             }
             );
 
@@ -250,14 +166,6 @@ MainWindow::MainWindow(QWidget *parent)
     //     qDebug() << "RegisterHotKey for Shift + Alt + D succeeded";
     // }
 
-    if (!RegisterHotKey(hwnd, PAUSE_HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 'F'))
-    {
-        qDebug() << "RegisterHotKey for Shift + Alt + F failed. Error:" << GetLastError();
-    }
-    // else
-    // {
-    //     qDebug() << "RegisterHotKey for Shift + Alt + F succeeded";
-    // }
 
 
     // *****************************************************************************************************************
@@ -360,8 +268,6 @@ MainWindow::MainWindow(QWidget *parent)
                     btn,
                     buttonColorReferenceTime(btn)
                     );
-
-                updateButtonStatsLabels(btn);
             }
 
             // CHECK why writing entire settings everytime instead of updating just the single value?
@@ -482,10 +388,6 @@ MainWindow::~MainWindow()
         FINISH_HOTKEY_ID
         );
 
-    UnregisterHotKey(
-        hwnd,
-        PAUSE_HOTKEY_ID
-        );
 
     delete ui;
 }
@@ -569,172 +471,6 @@ bool MainWindow::nativeEvent(
         finishCurrentStudy();
         return true;
     }
-    case PAUSE_HOTKEY_ID:
-    {
-        // for comments  of first part see prev hotkey
-        // qDebug() << "Shift + Alt + F pressed globally";
-
-        QPushButton *selectedButton = nullptr;
-
-        QList<QPushButton*> buttons = findChildren<QPushButton*>();
-
-        for (QPushButton *btn : std::as_const(buttons))
-        {
-            if (!btn->property("trackedColorButton").toBool())
-                continue;
-
-            if (!btn->property("selected").toBool())
-                continue;
-
-            selectedButton = btn;
-            break;
-        }
-
-        if (selectedButton == nullptr)
-        {
-            qDebug() << "Pause hotkey ignored: no selected topic exists";
-            return true;
-        }
-
-        if (!progressIsBeingTracked)
-        {
-            qDebug() << "Pause hotkey ignored: progressIsBeingTracked is false";
-            return true;
-        }
-
-        QDateTime lastClicked =
-            selectedButton->property("lastClicked").toDateTime();
-
-        if (!lastClicked.isValid())
-        {
-            qDebug() << "Pause hotkey ignored: selected topic has no valid lastClicked"
-                     << selectedButton->objectName();
-
-            return true;
-        }
-
-        QDateTime now =
-            QDateTime::currentDateTime();
-
-        bool isPaused =
-            selectedButton->property("isPaused").toBool();
-
-        // pause/unpause logic
-        if (!isPaused)
-        {
-            selectedButton->setProperty("isPaused", true);
-            selectedButton->setProperty("pauseStartedAt", now);
-
-            // CHECK is all of this necessary if not for debug? safe for the else branch
-
-            // Read already accumulated pause time.
-            qint64 pausedSeconds =
-                selectedButton->property("pausedSeconds").toLongLong();
-
-            // Calculate how much active time has happened so far.
-            qint64 activeSecondsSoFar =
-                lastClicked.secsTo(now) - pausedSeconds;
-
-            if (activeSecondsSoFar < 0)
-                activeSecondsSoFar = 0;
-
-            // qDebug() << "Topic paused:"
-            //          << selectedButton->objectName();
-
-            // qDebug() << "Pause started at:"
-            //          << now.toString("yyyy-MM-dd HH:mm:ss");
-
-            // qDebug() << "Active seconds before pause:"
-            //          << activeSecondsSoFar;
-
-            // qDebug() << "Paused seconds already stored:"
-            //          << pausedSeconds;
-
-            statusBar() -> showMessage(
-                QString("'%1' is paused.")
-                    .arg(selectedButton->objectName())
-                );
-        }
-        else
-        {
-            QDateTime pauseStartedAt =
-                selectedButton->property("pauseStartedAt").toDateTime();
-
-            qint64 pausedSecondsToAdd = 0;
-
-            if (pauseStartedAt.isValid())
-            {
-                pausedSecondsToAdd =
-                    pauseStartedAt.secsTo(now);
-
-                if (pausedSecondsToAdd < 0)
-                    pausedSecondsToAdd = 0;
-            }
-
-            qint64 pausedSeconds =
-                selectedButton->property("pausedSeconds").toLongLong();
-
-            pausedSeconds += pausedSecondsToAdd;
-
-            selectedButton->setProperty("isPaused", false);
-            selectedButton->setProperty("pauseStartedAt", QDateTime());
-            selectedButton->setProperty("pausedSeconds", pausedSeconds);
-
-            qint64 activeSecondsSoFar =
-                lastClicked.secsTo(now) - pausedSeconds;
-
-            if (activeSecondsSoFar < 0)
-                activeSecondsSoFar = 0;
-
-            // qDebug() << "Topic resumed:"
-            //          << selectedButton->objectName();
-
-            // qDebug() << "Pause ended at:"
-            //          << now.toString("yyyy-MM-dd HH:mm:ss");
-
-            // qDebug() << "Paused seconds added:"
-            //          << pausedSecondsToAdd;
-
-            // qDebug() << "Total paused seconds for this run:"
-            //          << pausedSeconds;
-
-            // qDebug() << "Active seconds so far, excluding pauses:"
-            //          << activeSecondsSoFar;
-
-            statusBar() -> showMessage(
-                QString("'%1' is resumed.")
-                    .arg(selectedButton->objectName())
-                );
-        }
-
-        // CHECK is this really necessary? btn is still active anyway
-        updateButtonColor(
-            selectedButton,
-            buttonColorReferenceTime(selectedButton)
-            );
-
-        // Refresh UI and save state.
-
-        updateButtonStatsLabels(selectedButton);
-
-        writeSettings();
-
-        // Reads final pause state after toggling.
-
-        bool topicIsNowPaused =
-            selectedButton->property("isPaused").toBool();
-
-        QMessageBox::information(
-            this,
-            topicIsNowPaused ? "Topic paused" : "Topic resumed",
-            QString("You have %1 '%2'.")
-                .arg(topicIsNowPaused ? "paused" : "resumed")
-                .arg(selectedButton->objectName())
-            );
-
-        return true;
-    }
-
     default:
     {
         qDebug() << "Unknown hotkey ID:" << msg->wParam;
@@ -793,96 +529,10 @@ void MainWindow::finishCurrentStudy()
         return;
     }
 
-    QDateTime lastClicked =
-        selectedButton->property("lastClicked").toDateTime();
-
-    // safety check
-    if (!lastClicked.isValid())
-    {
-        QMessageBox::warning(
-            this,
-            "No last clicked time",
-            QString("Selected topic '%1' has no valid lastClicked time.")
-                .arg(selectedButton->objectName())
-            );
-
-        qDebug() << "Global hotkey pressed, but selected topic has no valid lastClicked";
-
-        return;
-    }
-
     QDateTime lastDone =
         QDateTime::currentDateTime();
 
     selectedButton->setProperty("lastDone", lastDone);
-
-    qint64 pausedSeconds =
-        selectedButton->property("pausedSeconds").toLongLong();
-
-    bool isPaused =
-        selectedButton->property("isPaused").toBool();
-
-    QDateTime pauseStartedAt =
-        selectedButton->property("pauseStartedAt").toDateTime();
-
-    if (isPaused && pauseStartedAt.isValid())
-    {
-        qint64 finalPausedSeconds =
-            pauseStartedAt.secsTo(lastDone);
-
-        if (finalPausedSeconds < 0)
-            finalPausedSeconds = 0;
-
-        pausedSeconds += finalPausedSeconds;
-
-        // qDebug() << "Finish pressed while topic was paused";
-        // qDebug() << "Final paused seconds added:" << finalPausedSeconds;
-    }
-
-    qint64 elapsedSeconds =
-        lastClicked.secsTo(lastDone) - pausedSeconds;
-
-    if (elapsedSeconds < 0)
-        elapsedSeconds = 0;
-
-    // qDebug() << "Finish elapsed raw seconds:"
-    //          << lastClicked.secsTo(lastDone);
-
-    // qDebug() << "Finish elapsed paused seconds excluded:"
-    //          << pausedSeconds;
-
-    // qDebug() << "Finish elapsed active seconds:"
-    //          << elapsedSeconds;
-
-
-    // updates cumulative seconds by adding the elapsed seconds of this run to the previous cumulative seconds
-    qint64 cumulativeSeconds =
-        selectedButton->property("cumulativeSeconds").toLongLong();
-
-    cumulativeSeconds += elapsedSeconds;
-
-    selectedButton->setProperty("cumulativeSeconds", cumulativeSeconds);
-
-    // resets pause-related properties
-    selectedButton->setProperty("isPaused", false);
-    selectedButton->setProperty("pauseStartedAt", QDateTime());
-    selectedButton->setProperty("pausedSeconds", 0);
-
-    // update elapsed time text for debug and message box
-    qint64 elapsedHours =
-        elapsedSeconds / 3600;
-
-    qint64 elapsedMinutes =
-        (elapsedSeconds % 3600) / 60;
-
-    qint64 remainingSeconds =
-        elapsedSeconds % 60;
-
-    QString elapsedText =
-        QString("%1h %2m %3s")
-            .arg(elapsedHours)
-            .arg(elapsedMinutes)
-            .arg(remainingSeconds);
 
     // remove selected
     selectedButton->setProperty("selected", false);
@@ -896,18 +546,14 @@ void MainWindow::finishCurrentStudy()
         buttonColorReferenceTime(selectedButton)
         );
 
-    updateButtonStatsLabels(selectedButton);
-
     checkTaskWithChance();
 
     // qDebug() << "Global hotkey pressed";
     // qDebug() << "Last done saved for" << selectedButton->objectName();
-    // qDebug() << "Elapsed between lastClicked and lastDone:" << elapsedText;
 
     statusBar() -> showMessage(
-        QString("Finished '%1' in %2")
+        QString("Finished '%1'")
             .arg(selectedButton->objectName())
-            .arg(elapsedText)
         );
 
     writeSettings();
@@ -922,8 +568,7 @@ void MainWindow::finishCurrentStudy()
     QMessageBox::information(
         this,
         "Topic finished",
-        QString("You spent %1 on '%2'.")
-            .arg(elapsedText)
+        QString("Finished '%1'.")
             .arg(selectedButton->objectName())
         );
 }
@@ -1035,8 +680,6 @@ void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
                 .arg(borderWidth)
                 .arg(borderAlpha)
             );
-
-        updateButtonStatsLabels(btn);
         return;
     }
 
@@ -1083,8 +726,6 @@ void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
             .arg(borderWidth)
             .arg(borderAlpha)
         );
-
-    updateButtonStatsLabels(btn);
 }
 
 // Updates everything in GUI if app is activated
@@ -1101,7 +742,6 @@ bool MainWindow::event(QEvent *event)
                 continue;
 
             updateButtonColor(btn, buttonColorReferenceTime(btn));
-            updateButtonStatsLabels(btn);
         }
 
         updateCurrentChanceLabel();
@@ -1255,11 +895,6 @@ void MainWindow::writeSettings()
 
         QDateTime lastClicked = btn->property("lastClicked").toDateTime();
         QDateTime lastDone = btn->property("lastDone").toDateTime();
-        int clickCount = btn->property("clickCount").toInt();
-        qint64 cumulativeSeconds = btn->property("cumulativeSeconds").toLongLong();
-        bool isPaused = btn->property("isPaused").toBool();
-        QDateTime pauseStartedAt = btn->property("pauseStartedAt").toDateTime();
-        qint64 pausedSeconds = btn->property("pausedSeconds").toLongLong();
         bool selected = btn->property("selected").toBool();
 
         if (progressIsBeingTracked && selected)
@@ -1276,13 +911,12 @@ void MainWindow::writeSettings()
         if (lastDone.isValid()) settings.setValue(prefix + "lastDone", lastDone);
         else settings.remove(prefix + "lastDone");
 
-        settings.setValue(prefix + "clickCount", clickCount);
-        settings.setValue(prefix + "cumulativeSeconds", cumulativeSeconds);
-        settings.setValue(prefix + "isPaused", isPaused);
-        settings.setValue(prefix + "pausedSeconds", pausedSeconds);
+        settings.remove(prefix + "clickCount");
+        settings.remove(prefix + "cumulativeSeconds");
+        settings.remove(prefix + "isPaused");
+        settings.remove(prefix + "pausedSeconds");
+        settings.remove(prefix + "pauseStartedAt");
 
-        if (pauseStartedAt.isValid()) settings.setValue(prefix + "pauseStartedAt", pauseStartedAt);
-        else settings.remove(prefix + "pauseStartedAt");
     }
 
     if (!hasTrackedStudyButtons)
@@ -1433,11 +1067,6 @@ void MainWindow::onResetTopicsBtnClicked()
         btn->setProperty("lastClicked", QDateTime());
         btn->setProperty("lastDone", QDateTime());
 
-        btn->setProperty("clickCount", 0);
-        btn->setProperty("cumulativeSeconds", 0);
-        btn->setProperty("isPaused", false);
-        btn->setProperty("pauseStartedAt", QDateTime());
-        btn->setProperty("pausedSeconds", 0);
 
         btn->setProperty("selected", false);
 
@@ -1445,8 +1074,6 @@ void MainWindow::onResetTopicsBtnClicked()
             btn,
             buttonColorReferenceTime(btn)
             );
-
-        updateButtonStatsLabels(btn);
 
         if (!devMode)
         {
@@ -1619,8 +1246,6 @@ void MainWindow::setupStudyButtons()
 
 
 
-
-
     QHBoxLayout *mainLayout = new QHBoxLayout(studyButtonsContainer);
     mainLayout->setSpacing(columnGap);
     mainLayout->setContentsMargins(0, 0, 0, 0);
@@ -1675,10 +1300,6 @@ void MainWindow::setupStudyButtons()
         btn->setProperty("priority", button.priority);
         btn->setProperty("appTitle", button.appTitle);
         btn->setProperty("originalIndex", studyButtonIndex);
-        btn->setProperty("clickCount", 0);
-        btn->setProperty("cumulativeSeconds", 0);
-
-        updateButtonStatsLabels(btn);
         ++studyButtonIndex;
 
         priorityLayouts[button.priority]->addWidget(btn);
@@ -1709,27 +1330,9 @@ void MainWindow::restoreStudyButtonSettings()
         QString prefix = QString("studyButtons/%1/").arg(btn->objectName());
         QDateTime lastClicked = settings.value(prefix + "lastClicked").toDateTime();
         QDateTime lastDone = settings.value(prefix + "lastDone").toDateTime();
-        int clickCount = settings.value(prefix + "clickCount", 0).toInt();
-        qint64 cumulativeSeconds = settings.value(prefix + "cumulativeSeconds", 0).toLongLong();
-        bool isPaused = settings.value(prefix + "isPaused", false).toBool();
-        QDateTime pauseStartedAt = settings.value(prefix + "pauseStartedAt").toDateTime();
-        qint64 pausedSeconds = settings.value(prefix + "pausedSeconds", 0).toLongLong();
-
-        btn->setProperty("clickCount", clickCount);
-        btn->setProperty("cumulativeSeconds", cumulativeSeconds);
-        btn->setProperty("isPaused", isPaused);
-        btn->setProperty("pauseStartedAt", pauseStartedAt);
-        btn->setProperty("pausedSeconds", pausedSeconds);
 
         bool isActiveButton = progressIsBeingTracked && !activeStudyButtonName.isEmpty() && btn->objectName() == activeStudyButtonName && lastClicked.isValid();
         btn->setProperty("selected", isActiveButton);
-
-        if (!isActiveButton)
-        {
-            btn->setProperty("isPaused", false);
-            btn->setProperty("pauseStartedAt", QDateTime());
-            btn->setProperty("pausedSeconds", 0);
-        }
 
         if (isActiveButton)
             restoredActiveStudyButton = true;
@@ -1741,7 +1344,6 @@ void MainWindow::restoreStudyButtonSettings()
             btn->setProperty("lastDone", lastDone);
 
         updateButtonColor(btn, buttonColorReferenceTime(btn));
-        updateButtonStatsLabels(btn);
     }
 
     if (progressIsBeingTracked && !restoredActiveStudyButton)
@@ -1863,34 +1465,8 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 
     if (previousSelectedButton != nullptr)
     {
-        QDateTime lastClicked = previousSelectedButton->property("lastClicked").toDateTime();
-
-        if (lastClicked.isValid())
-        {
-            QDateTime lastDone = QDateTime::currentDateTime();
-            previousSelectedButton->setProperty("lastDone", lastDone);
-
-            qint64 pausedSeconds = previousSelectedButton->property("pausedSeconds").toLongLong();
-            bool isPaused = previousSelectedButton->property("isPaused").toBool();
-            QDateTime pauseStartedAt = previousSelectedButton->property("pauseStartedAt").toDateTime();
-
-            if (isPaused && pauseStartedAt.isValid())
-            {
-                qint64 finalPausedSeconds = pauseStartedAt.secsTo(lastDone);
-                if (finalPausedSeconds < 0) finalPausedSeconds = 0;
-                pausedSeconds += finalPausedSeconds;
-            }
-
-            qint64 elapsedSeconds = lastClicked.secsTo(lastDone) - pausedSeconds;
-            if (elapsedSeconds < 0) elapsedSeconds = 0;
-
-            qint64 cumulativeSeconds = previousSelectedButton->property("cumulativeSeconds").toLongLong();
-            cumulativeSeconds += elapsedSeconds;
-            previousSelectedButton->setProperty("cumulativeSeconds", cumulativeSeconds);
-            previousSelectedButton->setProperty("isPaused", false);
-            previousSelectedButton->setProperty("pauseStartedAt", QDateTime());
-            previousSelectedButton->setProperty("pausedSeconds", 0);
-        }
+        QDateTime lastDone = QDateTime::currentDateTime();
+        previousSelectedButton->setProperty("lastDone", lastDone);
 
         previousSelectedButton->setProperty("selected", false);
     }
@@ -1902,7 +1478,6 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 
         otherBtn->setProperty("selected", false);
         updateButtonColor(otherBtn, buttonColorReferenceTime(otherBtn));
-        updateButtonStatsLabels(otherBtn);
     }
 
     btn->setProperty("selected", true);
@@ -1910,17 +1485,11 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 
     QDateTime now = QDateTime::currentDateTime();
     btn->setProperty("lastClicked", now);
-    btn->setProperty("isPaused", false);
-    btn->setProperty("pauseStartedAt", QDateTime());
-    btn->setProperty("pausedSeconds", 0);
 
     progressIsBeingTracked = true;
 
-    int clickCount = btn->property("clickCount").toInt();
-    btn->setProperty("clickCount", clickCount + 1);
 
     updateButtonColor(btn, buttonColorReferenceTime(btn));
-    updateButtonStatsLabels(btn);
 
     writeSettings();
 
@@ -1965,9 +1534,6 @@ void MainWindow::onUndoBtnClicked()
     }
 
     selectedButton->setProperty("selected", false);
-    selectedButton->setProperty("isPaused", false);
-    selectedButton->setProperty("pauseStartedAt", QDateTime());
-    selectedButton->setProperty("pausedSeconds", 0);
 
     progressIsBeingTracked = false;
 
