@@ -5,7 +5,7 @@ QList<StudyButton> defaultStudyButtons()
     return
         {
             {"AHK", 5, "Chrome"},
-            {"AI", 2, "Chrome"},
+            {"AI Engineer", 2, "Chrome"},
             {"Anki", 3, "Chrome"},
             {"Automotive", 2, "Chrome"},
             {"Automotive [Game]", 7, "Chrome"},
@@ -15,11 +15,11 @@ QList<StudyButton> defaultStudyButtons()
             {"Chrome Extensions Development", 2, "Chrome"},
             {"CompTIA", 1, "Chrome"},
             {"CSS", 5, "Chrome"},
+            {"DYI", 1, "Chrome"},
             {"Excel", 1, "Chrome"},
             {"Finance", 1, "Chrome"},
-            {"FTO", 1, ""},
             {"German", 6, "Chrome"},
-            {"GitHub Copilot", 3, "Chrome"},
+            {"AI Coder", 3, "Chrome"},
             {"HTML", 5, "Chrome"},
             {"iOS Development", 2, "Chrome"},
             {"Japanese", 6, "Chrome"},
