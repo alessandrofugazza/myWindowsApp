@@ -209,22 +209,6 @@
           <height>1421</height>
          </rect>
         </property>
-        <widget class="QTextEdit" name="studyNotes">
-         <property name="geometry">
-          <rect>
-           <x>40</x>
-           <y>700</y>
-           <width>541</width>
-           <height>211</height>
-          </rect>
-         </property>
-         <property name="font">
-          <font>
-           <pointsize>12</pointsize>
-           <bold>true</bold>
-          </font>
-         </property>
-        </widget>
         <widget class="QPushButton" name="taskIsDoneBtn">
          <property name="enabled">
           <bool>true</bool>
@@ -339,135 +323,6 @@
         <widget class="QWidget" name="layoutWidget">
          <property name="geometry">
           <rect>
-           <x>880</x>
-           <y>700</y>
-           <width>109</width>
-           <height>67</height>
-          </rect>
-         </property>
-         <layout class="QVBoxLayout" name="verticalLayout_6">
-          <item>
-           <widget class="QLabel" name="label_8">
-            <property name="text">
-             <string>Total today:</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QLabel" name="totalTodayLbl">
-            <property name="font">
-             <font>
-              <pointsize>12</pointsize>
-              <bold>true</bold>
-             </font>
-            </property>
-            <property name="text">
-             <string>TextLabel</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-        <widget class="QWidget" name="layoutWidget">
-         <property name="geometry">
-          <rect>
-           <x>1550</x>
-           <y>700</y>
-           <width>321</width>
-           <height>161</height>
-          </rect>
-         </property>
-         <layout class="QVBoxLayout" name="verticalLayout_7">
-          <item>
-           <widget class="QLabel" name="label_9">
-            <property name="font">
-             <font>
-              <pointsize>12</pointsize>
-              <bold>true</bold>
-             </font>
-            </property>
-            <property name="text">
-             <string>Shit Done Today</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <layout class="QHBoxLayout" name="horizontalLayout_8">
-            <item>
-             <widget class="QLabel" name="label_10">
-              <property name="text">
-               <string>Task Done: </string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QSpinBox" name="taskDoneAmountSb"/>
-            </item>
-           </layout>
-          </item>
-          <item>
-           <layout class="QHBoxLayout" name="horizontalLayout_10">
-            <item>
-             <widget class="QLabel" name="label_11">
-              <property name="text">
-               <string>Workout (mm)</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QSpinBox" name="workoutMinutesSb"/>
-            </item>
-           </layout>
-          </item>
-          <item>
-           <layout class="QHBoxLayout" name="horizontalLayout_11">
-            <item>
-             <widget class="QLabel" name="label_12">
-              <property name="text">
-               <string>TOTAL</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="shitDoneTotalLbl">
-              <property name="text">
-               <string>TextLabel</string>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-         </layout>
-        </widget>
-        <widget class="QLabel" name="trackingStartedAtLbl">
-         <property name="geometry">
-          <rect>
-           <x>211</x>
-           <y>1080</y>
-           <width>72</width>
-           <height>24</height>
-          </rect>
-         </property>
-         <property name="text">
-          <string>TextLabel</string>
-         </property>
-        </widget>
-        <widget class="QLabel" name="label_4">
-         <property name="geometry">
-          <rect>
-           <x>50</x>
-           <y>1080</y>
-           <width>152</width>
-           <height>24</height>
-          </rect>
-         </property>
-         <property name="text">
-          <string>Last recorded since</string>
-         </property>
-        </widget>
-        <widget class="QWidget" name="layoutWidget">
-         <property name="geometry">
-          <rect>
            <x>600</x>
            <y>700</y>
            <width>227</width>
@@ -523,32 +378,6 @@
           </item>
          </layout>
         </widget>
-        <widget class="QWidget" name="layoutWidget">
-         <property name="geometry">
-          <rect>
-           <x>1760</x>
-           <y>1130</y>
-           <width>150</width>
-           <height>26</height>
-          </rect>
-         </property>
-         <layout class="QHBoxLayout" name="horizontalLayout_12">
-          <item>
-           <widget class="QLabel" name="label_13">
-            <property name="text">
-             <string>Minutes:</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QLabel" name="currentTaskMinutesLbl">
-            <property name="text">
-             <string>TextLabel</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
         <widget class="QPushButton" name="studyIsDoneBtn">
          <property name="geometry">
           <rect>
@@ -565,10 +394,6 @@
         <zorder>layoutWidget</zorder>
         <zorder>layoutWidget</zorder>
         <zorder>layoutWidget</zorder>
-        <zorder>layoutWidget</zorder>
-        <zorder>layoutWidget</zorder>
-        <zorder>studyNotes</zorder>
-        <zorder>layoutWidget</zorder>
         <zorder>reopenLastTopicBtn</zorder>
         <zorder>taskIsDoneBtn</zorder>
         <zorder>studyButtonsContainer</zorder>
@@ -576,8 +401,6 @@
         <zorder>resetTopicsBtn</zorder>
         <zorder>debugBtn</zorder>
         <zorder>undoBtn</zorder>
-        <zorder>trackingStartedAtLbl</zorder>
-        <zorder>label_4</zorder>
         <zorder>studyIsDoneBtn</zorder>
        </widget>
       </widget>
@@ -623,7 +446,7 @@
      <x>0</x>
      <y>0</y>
      <width>2434</width>
-     <height>21</height>
+     <height>29</height>
     </rect>
    </property>
    <widget class="QMenu" name="menuSections">

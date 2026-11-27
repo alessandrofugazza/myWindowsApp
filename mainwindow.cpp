@@ -181,7 +181,6 @@ MainWindow::MainWindow(QWidget *parent)
     // Sets temporary label text before settings are loaded.
     // CHECK do this for other settings?
     ui->currentChanceLbl->setText("settings not read yet");
-    ui->trackingStartedAtLbl->setText("Not started");
 
     setupStudyButtons();
 
@@ -190,62 +189,6 @@ MainWindow::MainWindow(QWidget *parent)
 
     restoreStudyButtonSettings();
 
-    auto calculateShitDoneTotalScore = [this]()
-    {
-        int tasksDone =
-            ui->taskDoneAmountSb->value();
-
-        int workoutMinutes =
-            ui->workoutMinutesSb->value();
-
-        double taskScore =
-            std::min(
-                tasksDone / 8.0,
-                1.0
-                );
-
-        double workoutScore =
-            std::min(
-                workoutMinutes / 45.0,
-                1.0
-                );
-
-        int finalScore =
-            static_cast<int>(
-                (
-                    taskScore * 0.70 +
-                    workoutScore * 0.30
-                    ) * 100.0 + 0.5
-                );
-
-        ui->shitDoneTotalLbl->setText(
-            QString::number(finalScore)
-            );
-
-        writeSettings();
-    };
-
-    connect(
-        ui->taskDoneAmountSb,
-        QOverload<int>::of(&QSpinBox::valueChanged),
-        this,
-        [calculateShitDoneTotalScore](int)
-        {
-            calculateShitDoneTotalScore();
-        }
-        );
-
-    connect(
-        ui->workoutMinutesSb,
-        QOverload<int>::of(&QSpinBox::valueChanged),
-        this,
-        [calculateShitDoneTotalScore](int)
-        {
-            calculateShitDoneTotalScore();
-        }
-        );
-
-    calculateShitDoneTotalScore();
 
 
     // *****************************************************************************************************************
@@ -801,32 +744,7 @@ void MainWindow::readSettings()
     // CHECK why are we doing logic here? instead of just reading, and handle logic to function so it is reusable
 
     // Ignore any previously saved variable interval.
-    currentTaskIntervalMinutes = kTaskIntervalMinutes;
 
-    ui->currentTaskMinutesLbl->setText(
-        QString("%1").arg(currentTaskIntervalMinutes)
-        );
-
-    ui->studyNotes->setPlainText(settings.value("studyNotes", "").toString());
-    ui->totalTodayLbl->setText(
-        QString::number(
-            settings.value("totalToday", 0).toInt()
-            )
-        );
-
-    ui->taskDoneAmountSb->setValue(
-        settings.value(
-                    "shitDone/taskDoneAmount",
-                    ui->taskDoneAmountSb->value()
-                    ).toInt()
-        );
-
-    ui->workoutMinutesSb->setValue(
-        settings.value(
-                    "shitDone/workoutMinutes",
-                    ui->workoutMinutesSb->value()
-                    ).toInt()
-        );
 
     lastOpenedTopic = settings.value("lastOpenedTopic", "").toString();
     chanceStartTime = settings.value("chance/startTime", QDateTime::currentDateTime()).toDateTime();
@@ -855,12 +773,6 @@ void MainWindow::readSettings()
     }
 
     progressIsBeingTracked = settings.value("studyButtons/progressIsBeingTracked", false).toBool();
-    trackingStartedAt = settings.value("trackingStartedAt", QDateTime()).toDateTime();
-
-    if (trackingStartedAt.isValid())
-        ui->trackingStartedAtLbl->setText(trackingStartedAt.toString("yyyy-MM-dd HH:mm:ss"));
-    else
-        ui->trackingStartedAtLbl->setText("Not started");
 
     updateCurrentChanceLabel();
 }
@@ -881,26 +793,6 @@ void MainWindow::writeSettings()
         kTaskIntervalMinutes
         );
 
-    settings.setValue("studyNotes", ui->studyNotes->toPlainText());
-    settings.setValue(
-        "totalToday",
-        ui->totalTodayLbl->text().toInt()
-        );
-
-    settings.setValue(
-        "shitDone/taskDoneAmount",
-        ui->taskDoneAmountSb->value()
-        );
-
-    settings.setValue(
-        "shitDone/workoutMinutes",
-        ui->workoutMinutesSb->value()
-        );
-
-    settings.setValue(
-        "shitDone/score",
-        ui->shitDoneTotalLbl->text().toInt()
-        );
 
     settings.setValue("lastOpenedTopic", lastOpenedTopic);
     settings.setValue("chance/startTime", chanceStartTime);
@@ -920,7 +812,6 @@ void MainWindow::writeSettings()
         settings.remove("taskTrigger/buttonText");
     }
 
-    settings.setValue("trackingStartedAt", trackingStartedAt);
     settings.setValue("studyButtons/progressIsBeingTracked", progressIsBeingTracked);
 
     QString activeStudyButtonName;
@@ -1030,16 +921,6 @@ void MainWindow::onTaskIsDoneBtnClicked()
     if (calculateCurrentTaskChance() < 1.0)
         return;
 
-    int totalToday =
-        ui->totalTodayLbl->text().toInt();
-
-    ui->totalTodayLbl->setText(
-        QString::number(totalToday + 1)
-        );
-
-    ui->taskDoneAmountSb->setValue(
-        ui->taskDoneAmountSb->value() + 1
-        );
 
     taskIsTriggered = false;
     setProperty("taskHasStarted", false);
@@ -1048,10 +929,6 @@ void MainWindow::onTaskIsDoneBtnClicked()
     ui->taskIsDoneBtn->setText("TASK COMPLETED");
     updateCurrentChanceLabel();
     // The task interval is always 25 minutes, including after completion.
-    currentTaskIntervalMinutes = kTaskIntervalMinutes;
-    ui->currentTaskMinutesLbl->setText(
-        QString::number(kTaskIntervalMinutes)
-        );
     writeSettings();
 }
 
@@ -1101,17 +978,6 @@ void MainWindow::onResetTopicsBtnClicked()
         return;
     }
 
-    trackingStartedAt = QDateTime::currentDateTime();
-
-    ui->trackingStartedAtLbl->setText(
-        trackingStartedAt.toString("yyyy-MM-dd HH:mm:ss")
-        );
-
-    ui->totalTodayLbl->setText("0");
-    ui->taskDoneAmountSb->setValue(0);
-    ui->workoutMinutesSb->setValue(0);
-    currentTaskIntervalMinutes = kTaskIntervalMinutes;
-    ui->currentTaskMinutesLbl->setText(QString::number(kTaskIntervalMinutes));
     taskIsTriggered = false;
     setProperty("taskHasStarted", false);
     ui->taskIsDoneBtn->setEnabled(false);
