@@ -19,6 +19,7 @@
 #include <QSize>
 #include <QSizePolicy>
 #include <QString>
+#include <QListWidget>
 #include <QStringList>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -163,6 +164,30 @@ MainWindow::MainWindow(QWidget *parent)
         &MainWindow::saveTopicNotes
         );
 
+    connect(
+        ui->markIncompleteBtn,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::toggleTopicIncomplete
+        );
+
+    connect(
+        ui->incompleteTopicsList,
+        &QListWidget::itemDoubleClicked,
+        this,
+        [this](QListWidgetItem *item)
+        {
+            QPushButton *btn =
+                findChild<QPushButton*>(item->text());
+
+            if (btn != nullptr &&
+                btn->property("trackedColorButton").toBool())
+            {
+                handleStudyButtonClicked(btn);
+            }
+        }
+        );
+
     // *****************************************************************************************************************
     // HOTKEYS REGISTRATION
     // *****************************************************************************************************************
@@ -198,6 +223,8 @@ MainWindow::MainWindow(QWidget *parent)
     readSettings();
 
     restoreStudyButtonSettings();
+
+    restoreIncompleteTopics();
 
 
 
@@ -368,6 +395,22 @@ QDateTime MainWindow::buttonColorReferenceTime(QPushButton *btn) const
     }
 
     return btn->property("lastDone").toDateTime();
+}
+
+QPushButton *MainWindow::getSelectedStudyButton() const
+{
+    QList<QPushButton*> buttons = findChildren<QPushButton*>();
+
+    for (QPushButton *btn : buttons)
+    {
+        if (!btn->property("trackedColorButton").toBool())
+            continue;
+
+        if (btn->property("selected").toBool())
+            return btn;
+    }
+
+    return nullptr;
 }
 
 
@@ -654,8 +697,14 @@ void MainWindow::updateCurrentChanceLabel()
 void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
 {
     bool selected = btn->property("selected").toBool();
-    int borderWidth = selected ? 3 : 1;
-    int borderAlpha = selected ? 230 : 80;
+    bool incomplete = btn->property("incomplete").toBool();
+
+    int borderWidth = (selected || incomplete) ? 3 : 1;
+
+    QString borderStyle = incomplete ? "dashed" : "solid";
+
+    QString borderColor = QString("rgba(255,255,255,%1)")
+                              .arg((selected || incomplete) ? 230 : 80);
 
     if (!clickedTime.isValid())
     {
@@ -663,13 +712,14 @@ void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
             QString(
                 "QPushButton {"
                 "font-weight: 600;"
-                "border: %1px solid rgba(255,255,255,%2);"
+                "border: %1px %2 %3;"
                 "border-radius: 4px;"
                 "padding: 4px 8px;"
                 "}"
                 )
                 .arg(borderWidth)
-                .arg(borderAlpha)
+                .arg(borderStyle)
+                .arg(borderColor)
             );
         return;
     }
@@ -706,7 +756,7 @@ void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
             "background-color: rgb(%1,%2,%3);"
             "color: rgb(255,255,255);"
             "font-weight: 600;"
-            "border: %4px solid rgba(255,255,255,%5);"
+            "border: %4px %5 %6;"
             "border-radius: 4px;"
             "padding: 4px 8px;"
             "}"
@@ -715,7 +765,8 @@ void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
             .arg(g)
             .arg(b)
             .arg(borderWidth)
-            .arg(borderAlpha)
+            .arg(borderStyle)
+            .arg(borderColor)
         );
 }
 
@@ -1235,6 +1286,7 @@ void MainWindow::setupStudyButtons()
 
         btn->setProperty("trackedColorButton", true);
         btn->setProperty("selected", false);
+        btn->setProperty("incomplete", false);
         btn->setProperty("priority", button.priority);
         btn->setProperty("appTitle", button.appTitle);
         btn->setProperty("originalIndex", studyButtonIndex);
@@ -1423,6 +1475,7 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
     }
 
     btn->setProperty("selected", true);
+    updateIncompleteTopicsList();
     // checkTaskWithChance();
 
     QDateTime now = QDateTime::currentDateTime();
@@ -1521,3 +1574,137 @@ void MainWindow::loadTopicNotes(const QString &topicName)
 }
 
 
+void MainWindow::setTopicIncomplete(
+    QPushButton *btn,
+    bool incomplete
+    )
+{
+    if (btn == nullptr)
+        return;
+
+    btn->setProperty("incomplete", incomplete);
+
+    updateButtonColor(
+        btn,
+        buttonColorReferenceTime(btn)
+        );
+
+    updateIncompleteTopicsList();
+    saveIncompleteTopics();
+}
+
+void MainWindow::toggleTopicIncomplete()
+{
+    QPushButton *btn = getSelectedStudyButton();
+
+    if (btn == nullptr)
+        return;
+
+    bool incomplete =
+        btn->property("incomplete").toBool();
+
+    setTopicIncomplete(btn, !incomplete);
+}
+
+void MainWindow::updateIncompleteTopicsList()
+{
+    ui->incompleteTopicsList->clear();
+
+    QStringList incompleteTopics;
+
+    QList<QPushButton*> buttons = findChildren<QPushButton*>();
+
+    for (QPushButton *btn : buttons)
+    {
+        if (!btn->property("trackedColorButton").toBool())
+            continue;
+
+        if (!btn->property("incomplete").toBool())
+            continue;
+
+        incompleteTopics.append(btn->objectName());
+    }
+
+    incompleteTopics.sort(Qt::CaseInsensitive);
+
+    ui->incompleteTopicsList->addItems(incompleteTopics);
+
+    ui->incompleteTopicsLbl->setText(
+        QString("Incomplete topics (%1)")
+            .arg(incompleteTopics.size())
+        );
+
+    QPushButton *selectedButton = getSelectedStudyButton();
+
+    ui->markIncompleteBtn->setEnabled(
+        selectedButton != nullptr
+        );
+
+    if (selectedButton != nullptr &&
+        selectedButton->property("incomplete").toBool())
+    {
+        ui->markIncompleteBtn->setText(
+            "UNMARK AS INCOMPLETE"
+            );
+    }
+    else
+    {
+        ui->markIncompleteBtn->setText(
+            "MARK AS INCOMPLETE"
+            );
+    }
+}
+
+void MainWindow::saveIncompleteTopics()
+{
+    if (ui->devModeCheckBox->isChecked())
+        return;
+
+    QSettings settings;
+
+    QStringList incompleteTopics;
+
+    QList<QPushButton*> buttons = findChildren<QPushButton*>();
+
+    for (QPushButton *btn : buttons)
+    {
+        if (!btn->property("trackedColorButton").toBool())
+            continue;
+
+        if (btn->property("incomplete").toBool())
+            incompleteTopics.append(btn->objectName());
+    }
+
+    settings.setValue(
+        "incompleteTopics",
+        incompleteTopics
+        );
+}
+
+void MainWindow::restoreIncompleteTopics()
+{
+    QSettings settings;
+
+    QStringList incompleteTopics =
+        settings.value("incompleteTopics").toStringList();
+
+    QList<QPushButton*> buttons = findChildren<QPushButton*>();
+
+    for (QPushButton *btn : buttons)
+    {
+        if (!btn->property("trackedColorButton").toBool())
+            continue;
+
+        bool incomplete =
+            incompleteTopics.contains(btn->objectName());
+
+        btn->setProperty("incomplete", incomplete);
+
+        updateButtonColor(
+            btn,
+            buttonColorReferenceTime(btn)
+            );
+    }
+
+    updateIncompleteTopicsList();
+}

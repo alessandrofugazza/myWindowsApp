@@ -130,6 +130,14 @@ private:
     void loadTopicNotes(const QString &topicName);
     void saveTopicNotes();
 
+    void toggleTopicIncomplete();
+    void setTopicIncomplete(QPushButton *btn, bool incomplete);
+    void updateIncompleteTopicsList();
+    void restoreIncompleteTopics();
+    void saveIncompleteTopics();
+
+    QPushButton *getSelectedStudyButton() const;
+
 
 };
 
