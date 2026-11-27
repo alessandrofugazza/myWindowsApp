@@ -138,6 +138,9 @@ MainWindow::MainWindow(QWidget *parent)
             this,
             [this]()
             {
+                if (taskIsTriggered)
+                    return;
+
                 qDebug() << "fixed minutes for task chance:" << kTaskIntervalMinutes;
 
                 chanceStartTime =
@@ -595,7 +598,10 @@ double MainWindow::calculateCurrentTaskChance() const
 void MainWindow::checkTaskWithChance()
 {
     if (taskIsTriggered)
+    {
+        updateCurrentChanceLabel();
         return;
+    }
 
     if (!chanceStartTime.isValid())
     {
@@ -624,9 +630,10 @@ void MainWindow::doTaskTriggeredStuff()
         return;
 
     taskIsTriggered = true;
+    setProperty("taskHasStarted", false);
 
     ui->currentChanceLbl->setText("Task triggered!");
-    ui->taskIsDoneBtn->setText("TASK COMPLETED");
+    ui->taskIsDoneBtn->setText("START TASK");
 
     ui->chanceProgressBar->setValue(100);
     ui->taskIsDoneBtn->setEnabled(true);
@@ -639,8 +646,39 @@ void MainWindow::updateCurrentChanceLabel()
 {
     if (taskIsTriggered)
     {
-        if (!ui->taskIsDoneBtn->isEnabled())
+        if (!property("taskHasStarted").toBool())
+        {
+            ui->currentChanceLbl->setText("Task triggered!");
+            ui->chanceProgressBar->setValue(100);
+            ui->taskIsDoneBtn->setText("START TASK");
             ui->taskIsDoneBtn->setEnabled(true);
+            return;
+        }
+
+        const double progress = calculateCurrentTaskChance();
+        ui->chanceProgressBar->setValue(static_cast<int>(progress * 100));
+
+        if (progress >= 1.0)
+        {
+            ui->currentChanceLbl->setText("Task ready to complete!");
+            ui->taskIsDoneBtn->setText("TASK COMPLETED");
+            ui->taskIsDoneBtn->setEnabled(true);
+        }
+        else
+        {
+            const qint64 remainingSeconds = qBound(
+                qint64(0),
+                QDateTime::currentDateTime().secsTo(
+                    chanceStartTime.addSecs(kTaskIntervalMinutes * 60)),
+                qint64(kTaskIntervalMinutes * 60));
+
+            ui->currentChanceLbl->setText(
+                QString("Task in progress: %1:%2")
+                    .arg(remainingSeconds / 60, 2, 10, QLatin1Char('0'))
+                    .arg(remainingSeconds % 60, 2, 10, QLatin1Char('0')));
+            ui->taskIsDoneBtn->setText("TASK IN PROGRESS");
+            ui->taskIsDoneBtn->setEnabled(false);
+        }
 
         return;
     }
@@ -799,6 +837,8 @@ void MainWindow::readSettings()
         chanceStartTime = QDateTime::currentDateTime();
 
     taskIsTriggered = settings.value("taskIsTriggered", false).toBool();
+    setProperty("taskHasStarted", taskIsTriggered &&
+                                      settings.value("taskHasStarted", false).toBool());
 
     if (taskIsTriggered)
     {
@@ -867,6 +907,7 @@ void MainWindow::writeSettings()
     settings.setValue("buttonColor/timeSpanMinutes", ui->btnColorTimeSpanSpinbox->value());
     settings.setValue("statusBar/message", statusBar()->currentMessage());
     settings.setValue("taskIsTriggered", taskIsTriggered);
+    settings.setValue("taskHasStarted", property("taskHasStarted").toBool());
 
     if (taskIsTriggered)
     {
@@ -974,6 +1015,21 @@ void MainWindow::resetChanceTimer()
 
 void MainWindow::onTaskIsDoneBtnClicked()
 {
+    if (!taskIsTriggered)
+        return;
+
+    if (!property("taskHasStarted").toBool())
+    {
+        setProperty("taskHasStarted", true);
+        chanceStartTime = QDateTime::currentDateTime();
+        updateCurrentChanceLabel();
+        writeSettings();
+        return;
+    }
+
+    if (calculateCurrentTaskChance() < 1.0)
+        return;
+
     int totalToday =
         ui->totalTodayLbl->text().toInt();
 
@@ -985,8 +1041,9 @@ void MainWindow::onTaskIsDoneBtnClicked()
         ui->taskDoneAmountSb->value() + 1
         );
 
-    resetChanceTimer();
     taskIsTriggered = false;
+    setProperty("taskHasStarted", false);
+    resetChanceTimer();
     ui->taskIsDoneBtn->setEnabled(false);
     ui->taskIsDoneBtn->setText("TASK COMPLETED");
     updateCurrentChanceLabel();
@@ -1055,7 +1112,12 @@ void MainWindow::onResetTopicsBtnClicked()
     ui->workoutMinutesSb->setValue(0);
     currentTaskIntervalMinutes = kTaskIntervalMinutes;
     ui->currentTaskMinutesLbl->setText(QString::number(kTaskIntervalMinutes));
+    taskIsTriggered = false;
+    setProperty("taskHasStarted", false);
+    ui->taskIsDoneBtn->setEnabled(false);
+    ui->taskIsDoneBtn->setText("TASK COMPLETED");
     resetChanceTimer();
+    updateCurrentChanceLabel();
 
     QList<QPushButton*> buttons = findChildren<QPushButton*>();
 
