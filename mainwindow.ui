@@ -296,17 +296,6 @@
           <string>debug</string>
          </property>
         </widget>
-        <widget class="QWidget" name="layoutWidget">
-         <property name="geometry">
-          <rect>
-           <x>40</x>
-           <y>910</y>
-           <width>235</width>
-           <height>26</height>
-          </rect>
-         </property>
-         <layout class="QHBoxLayout" name="horizontalLayout_9"/>
-        </widget>
         <widget class="QPushButton" name="undoBtn">
          <property name="geometry">
           <rect>
@@ -391,7 +380,35 @@
           <string>Study done</string>
          </property>
         </widget>
-        <zorder>layoutWidget</zorder>
+        <widget class="QPlainTextEdit" name="topicNotesEdit">
+         <property name="enabled">
+          <bool>false</bool>
+         </property>
+         <property name="geometry">
+          <rect>
+           <x>200</x>
+           <y>1000</y>
+           <width>1811</width>
+           <height>291</height>
+          </rect>
+         </property>
+         <property name="placeholderText">
+          <string>Write your topic notes here...</string>
+         </property>
+        </widget>
+        <widget class="QLabel" name="topicNotesLbl">
+         <property name="geometry">
+          <rect>
+           <x>210</x>
+           <y>960</y>
+           <width>541</width>
+           <height>24</height>
+          </rect>
+         </property>
+         <property name="text">
+          <string>No topic selected</string>
+         </property>
+        </widget>
         <zorder>layoutWidget</zorder>
         <zorder>layoutWidget</zorder>
         <zorder>reopenLastTopicBtn</zorder>
@@ -402,6 +419,8 @@
         <zorder>debugBtn</zorder>
         <zorder>undoBtn</zorder>
         <zorder>studyIsDoneBtn</zorder>
+        <zorder>topicNotesEdit</zorder>
+        <zorder>topicNotesLbl</zorder>
        </widget>
       </widget>
       <widget class="QWidget" name="optionsView">

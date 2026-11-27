@@ -125,7 +125,10 @@ private:
     void onStudyIsDoneBtnClicked();
     void finishCurrentStudy();
 
+    QString currentNotesTopic;
 
+    void loadTopicNotes(const QString &topicName);
+    void saveTopicNotes();
 
 
 };

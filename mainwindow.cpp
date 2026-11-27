@@ -30,6 +30,9 @@
 #include <QMessageBox>
 #include <QStatusBar>
 
+#include <QPlainTextEdit>
+#include <QSignalBlocker>
+
 #define NOMINMAX
 #include <windows.h>
 #include "Models/dogownerrating.h"
@@ -152,6 +155,13 @@ MainWindow::MainWindow(QWidget *parent)
 
             }
             );
+
+    connect(
+        ui->topicNotesEdit,
+        &QPlainTextEdit::textChanged,
+        this,
+        &MainWindow::saveTopicNotes
+        );
 
     // *****************************************************************************************************************
     // HOTKEYS REGISTRATION
@@ -1263,7 +1273,10 @@ void MainWindow::restoreStudyButtonSettings()
         btn->setProperty("selected", isActiveButton);
 
         if (isActiveButton)
+        {
             restoredActiveStudyButton = true;
+            loadTopicNotes(btn->objectName());
+        }
 
         if (lastClicked.isValid())
             btn->setProperty("lastClicked", lastClicked);
@@ -1362,6 +1375,7 @@ void MainWindow::restoreStudyButtonSettings()
 
 void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 {
+    loadTopicNotes(btn->objectName());
     if (ui->casualModeCb->isChecked())
     {
         QString appTitle = btn->property("appTitle").toString();
@@ -1469,3 +1483,41 @@ void MainWindow::onUndoBtnClicked()
 
     qDebug() << "Tracking undone for:" << selectedButton->objectName();
 }
+
+void MainWindow::saveTopicNotes()
+{
+    if (currentNotesTopic.isEmpty())
+        return;
+
+    QSettings settings;
+
+    QString key = QString("topicNotes/%1")
+                      .arg(currentNotesTopic);
+
+    settings.setValue(
+        key,
+        ui->topicNotesEdit->toPlainText()
+        );
+}
+
+void MainWindow::loadTopicNotes(const QString &topicName)
+{
+    currentNotesTopic = topicName;
+
+    QSettings settings;
+
+    QString key = QString("topicNotes/%1")
+                      .arg(topicName);
+
+    QSignalBlocker blocker(ui->topicNotesEdit);
+
+    ui->topicNotesEdit->setPlainText(
+        settings.value(key, "").toString()
+        );
+
+    ui->topicNotesLbl->setText(topicName + " — Notes");
+
+    ui->topicNotesEdit->setEnabled(true);
+}
+
+
