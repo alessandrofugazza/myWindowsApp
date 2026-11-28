@@ -33,6 +33,9 @@
 
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
+#include <QPainter>
+#include <QPaintEvent>
+#include <cmath>
 
 #define NOMINMAX
 #include <windows.h>
@@ -40,6 +43,91 @@
 
 namespace {
 constexpr int kTaskIntervalMinutes = 25;
+
+class IncompleteIndicator : public QWidget
+{
+public:
+    explicit IncompleteIndicator(QPushButton *button)
+        : QWidget(button)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setFocusPolicy(Qt::NoFocus);
+        button->installEventFilter(this);
+        setGeometry(button->rect());
+        hide();
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == parentWidget() && event->type() == QEvent::Resize)
+            setGeometry(parentWidget()->rect());
+
+        return QWidget::eventFilter(watched, event);
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(255, 255, 255), 1.4,
+                            Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+
+        const qreal x = width() - 20.0;
+        const qreal scale = qMin(1.0, height() / 32.0);
+
+        painter.translate(x, height() / 2.0);
+        painter.scale(scale, scale);
+
+        if (parentWidget()->property("incomplete").toBool())
+        {
+            const QPointF center(0.0, -8.0);
+            const qreal radius = 4.5;
+            const QRectF arcRect(
+                center.x() - radius,
+                center.y() - radius,
+                radius * 2.0,
+                radius * 2.0
+                );
+
+            painter.drawArc(arcRect, 360, 315 * 16);
+        }
+
+        if (parentWidget()->property("hasTopicNotes").toBool())
+        {
+            painter.drawRoundedRect(QRectF(-4.5, 2.0, 9.0, 12.0), 1.0, 1.0);
+            painter.drawLine(QPointF(-2.0, 6.0), QPointF(2.0, 6.0));
+            painter.drawLine(QPointF(-2.0, 9.0), QPointF(2.0, 9.0));
+        }
+    }
+};
+
+void updateIncompleteIndicator(QPushButton *button, bool incomplete)
+{
+    auto *indicator = static_cast<IncompleteIndicator *>(
+        button->findChild<QWidget *>(QStringLiteral("incompleteIndicator"),
+                                     Qt::FindDirectChildrenOnly));
+
+    const bool visible = incomplete || button->property("hasTopicNotes").toBool();
+
+    if (!indicator && visible)
+    {
+        indicator = new IncompleteIndicator(button);
+        indicator->setObjectName(QStringLiteral("incompleteIndicator"));
+    }
+
+    if (indicator)
+    {
+        indicator->setVisible(visible);
+        if (visible)
+        {
+            indicator->raise();
+            indicator->update();
+        }
+    }
+}
 }
 
 // constructor
@@ -699,12 +787,14 @@ void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
     bool selected = btn->property("selected").toBool();
     bool incomplete = btn->property("incomplete").toBool();
 
-    int borderWidth = (selected || incomplete) ? 3 : 1;
+    int borderWidth = selected ? 3 : 1;
 
-    QString borderStyle = incomplete ? "dashed" : "solid";
+    QString borderStyle = "solid";
 
     QString borderColor = QString("rgba(255,255,255,%1)")
-                              .arg((selected || incomplete) ? 230 : 80);
+                              .arg(selected ? 230 : 80);
+
+    updateIncompleteIndicator(btn, incomplete);
 
     if (!clickedTime.isValid())
     {
@@ -714,7 +804,7 @@ void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
                 "font-weight: 600;"
                 "border: %1px %2 %3;"
                 "border-radius: 4px;"
-                "padding: 4px 8px;"
+                "padding: 4px 28px;"
                 "}"
                 )
                 .arg(borderWidth)
@@ -758,7 +848,7 @@ void MainWindow::updateButtonColor(QPushButton *btn, QDateTime clickedTime)
             "font-weight: 600;"
             "border: %4px %5 %6;"
             "border-radius: 4px;"
-            "padding: 4px 8px;"
+            "padding: 4px 28px;"
             "}"
             )
             .arg(r)
@@ -1208,7 +1298,7 @@ void MainWindow::setupStudyButtons()
         maxButtonHeight = qMax(maxButtonHeight, textSize.height());
     }
 
-    maxButtonWidth += 34;
+    maxButtonWidth += 64;
     maxButtonHeight += 20;
 
     const int columnGap = 32;
@@ -1287,6 +1377,8 @@ void MainWindow::setupStudyButtons()
         btn->setProperty("trackedColorButton", true);
         btn->setProperty("selected", false);
         btn->setProperty("incomplete", false);
+        btn->setProperty("hasTopicNotes", !QSettings().value(
+                                                          QString("topicNotes/%1").arg(button.name)).toString().trimmed().isEmpty());
         btn->setProperty("priority", button.priority);
         btn->setProperty("appTitle", button.appTitle);
         btn->setProperty("originalIndex", studyButtonIndex);
@@ -1551,6 +1643,21 @@ void MainWindow::saveTopicNotes()
         key,
         ui->topicNotesEdit->toPlainText()
         );
+
+    QPushButton *btn = findChild<QPushButton *>(currentNotesTopic);
+    if (btn != nullptr &&
+        btn->property("trackedColorButton").toBool())
+    {
+        btn->setProperty(
+            "hasTopicNotes",
+            !ui->topicNotesEdit->toPlainText().trimmed().isEmpty()
+            );
+
+        updateIncompleteIndicator(
+            btn,
+            btn->property("incomplete").toBool()
+            );
+    }
 }
 
 void MainWindow::loadTopicNotes(const QString &topicName)
@@ -1571,6 +1678,21 @@ void MainWindow::loadTopicNotes(const QString &topicName)
     ui->topicNotesLbl->setText(topicName + " — Notes");
 
     ui->topicNotesEdit->setEnabled(true);
+
+    QPushButton *btn = findChild<QPushButton *>(topicName);
+    if (btn != nullptr &&
+        btn->property("trackedColorButton").toBool())
+    {
+        btn->setProperty(
+            "hasTopicNotes",
+            !ui->topicNotesEdit->toPlainText().trimmed().isEmpty()
+            );
+
+        updateIncompleteIndicator(
+            btn,
+            btn->property("incomplete").toBool()
+            );
+    }
 }
 
 
