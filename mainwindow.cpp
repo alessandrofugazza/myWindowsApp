@@ -778,8 +778,8 @@ void MainWindow::updateCurrentChanceLabel()
                 QString("Task in progress: %1:%2")
                     .arg(remainingSeconds / 60, 2, 10, QLatin1Char('0'))
                     .arg(remainingSeconds % 60, 2, 10, QLatin1Char('0')));
-            ui->taskIsDoneBtn->setText("TASK IN PROGRESS");
-            ui->taskIsDoneBtn->setEnabled(false);
+            ui->taskIsDoneBtn->setText("END TASK EARLY");
+            ui->taskIsDoneBtn->setEnabled(true);
         }
 
         return;
@@ -1088,8 +1088,18 @@ void MainWindow::onTaskIsDoneBtnClicked()
     }
 
     if (calculateCurrentTaskChance() < 1.0)
-        return;
+    {
+        const QDateTime startedAt = chanceStartTime;
+        if (QMessageBox::warning(this, "End task early",
+                                 "This task has not reached 25 minutes. End it early?",
+                                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+            != QMessageBox::Yes)
+            return;
 
+        if (!taskIsTriggered || !property("taskHasStarted").toBool()
+            || chanceStartTime != startedAt)
+            return;
+    }
 
     taskIsTriggered = false;
     setProperty("taskHasStarted", false);
