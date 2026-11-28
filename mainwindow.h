@@ -11,6 +11,10 @@
 #include <QElapsedTimer>
 #include <QMessageBox>
 #include <QRandomGenerator>
+#include <QJsonObject>
+
+class QNetworkAccessManager;
+class QUrl;
 
 // DEVELOP
 #include "Models/dogownerrating.h"
@@ -135,6 +139,13 @@ private:
     void updateIncompleteTopicsList();
     void restoreIncompleteTopics();
     void saveIncompleteTopics();
+    QJsonObject topicSnapshot() const;
+    void syncTopicsWithSupabase(bool save);
+    void finishTopicSync(bool save, const QString &accessToken, const QString &userId,
+                         const QJsonObject &snapshot, const QUrl &baseUrl,
+                         const QByteArray &apiKey);
+
+    QNetworkAccessManager *networkManager = nullptr;
 
     QPushButton *getSelectedStudyButton() const;
 

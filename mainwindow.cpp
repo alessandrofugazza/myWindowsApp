@@ -30,6 +30,18 @@
 #include <utility>
 #include <QMessageBox>
 #include <QStatusBar>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QLineEdit>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrlQuery>
 
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
@@ -136,6 +148,7 @@ MainWindow::MainWindow(QWidget *parent)
     , ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+    networkManager = new QNetworkAccessManager(this);
 
     // *****************************************************************************************************************
     // DEV / COURSE PRACTICE
@@ -251,6 +264,11 @@ MainWindow::MainWindow(QWidget *parent)
         this,
         &MainWindow::saveTopicNotes
         );
+
+    connect(ui->saveTopicsToCloudBtn, &QPushButton::clicked, this,
+           [this]() { syncTopicsWithSupabase(true); });
+    connect(ui->loadTopicsFromCloudBtn, &QPushButton::clicked, this,
+           [this]() { syncTopicsWithSupabase(false); });
 
     connect(
         ui->markIncompleteBtn,
@@ -1829,4 +1847,256 @@ void MainWindow::restoreIncompleteTopics()
     }
 
     updateIncompleteTopicsList();
+}
+
+QJsonObject MainWindow::topicSnapshot() const
+{
+    QSettings settings;
+    QJsonObject topics;
+    for (QPushButton *btn : findChildren<QPushButton *>())
+    {
+        if (!btn->property("trackedColorButton").toBool())
+            continue;
+
+        const QString name = btn->objectName();
+        QJsonObject topic;
+        topic.insert("notes", settings.value(QString("topicNotes/%1").arg(name)).toString());
+        topic.insert("incomplete", btn->property("incomplete").toBool());
+        topics.insert(name, topic);
+    }
+    return topics;
+}
+
+void MainWindow::syncTopicsWithSupabase(bool save)
+{
+    if (ui->devModeCheckBox->isChecked())
+    {
+        QMessageBox::warning(this, "Cloud sync", "Disable dev mode before saving or loading topics.");
+        return;
+    }
+
+    QString urlValue = qEnvironmentVariable("SUPABASE_URL");
+    QByteArray apiKey = qgetenv("SUPABASE_ANON_KEY");
+    if (urlValue.isEmpty() || apiKey.isEmpty())
+    {
+        const QString path = QDir(QCoreApplication::applicationDirPath()).filePath(".env");
+        if (QFileInfo::exists(path))
+        {
+            QSettings config(path, QSettings::IniFormat);
+            config.sync();
+            if (config.status() != QSettings::NoError)
+            {
+                QMessageBox::warning(this, "Cloud sync", "Could not read the .env file: " + path);
+                return;
+            }
+            if (urlValue.isEmpty())
+                urlValue = config.value("SUPABASE_URL").toString();
+            if (apiKey.isEmpty())
+                apiKey = config.value("SUPABASE_ANON_KEY").toString().toUtf8();
+        }
+    }
+    const QUrl baseUrl(urlValue);
+    if (!baseUrl.isValid() || baseUrl.scheme() != "https" || baseUrl.host().isEmpty()
+        || !baseUrl.userInfo().isEmpty() || baseUrl.hasQuery() || baseUrl.hasFragment()
+        || (baseUrl.path() != "/" && !baseUrl.path().isEmpty()) || apiKey.isEmpty())
+    {
+        QMessageBox::warning(this, "Cloud sync",
+                             "Set SUPABASE_URL and SUPABASE_ANON_KEY in a .env file "
+                             "next to the executable, or in the run environment.");
+        return;
+    }
+
+    const QString warning = save
+        ? "Replace the saved cloud snapshot with the current notes and incomplete statuses?"
+        : "Replace local notes and incomplete statuses with the saved cloud snapshot?";
+    if (QMessageBox::question(this, "Cloud sync", warning,
+                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+        != QMessageBox::Yes)
+        return;
+
+    bool ok = false;
+    const QString email = QInputDialog::getText(this, "Supabase sign in", "Email:",
+                                                QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok)
+        return;
+    if (email.isEmpty())
+    {
+        QMessageBox::warning(this, "Supabase sign in", "Enter an email address.");
+        return;
+    }
+    const QString password = QInputDialog::getText(this, "Supabase sign in", "Password:",
+                                                   QLineEdit::Password, QString(), &ok);
+    if (!ok)
+        return;
+    if (password.isEmpty())
+    {
+        QMessageBox::warning(this, "Supabase sign in", "Enter a password.");
+        return;
+    }
+
+    QSettings settings;
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+    {
+        QMessageBox::warning(this, "Cloud sync", "Local settings could not be read or saved.");
+        return;
+    }
+    const QJsonObject snapshot = topicSnapshot();
+    ui->saveTopicsToCloudBtn->setEnabled(false);
+    ui->loadTopicsFromCloudBtn->setEnabled(false);
+    QUrl url = baseUrl;
+    url.setPath("/auth/v1/token");
+    QUrlQuery query;
+    query.addQueryItem("grant_type", "password");
+    url.setQuery(query);
+    QNetworkRequest request(url);
+    request.setRawHeader("apikey", apiKey);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(30000);
+    const QJsonObject credentials{{"email", email}, {"password", password}};
+    QNetworkReply *reply = networkManager->post(request, QJsonDocument(credentials).toJson());
+    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, baseUrl, apiKey]() {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+        const QString error = reply->errorString();
+        const bool succeeded = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+        reply->deleteLater();
+        const QJsonDocument document = QJsonDocument::fromJson(body);
+        const QJsonObject auth = document.object();
+        const QString token = auth.value("access_token").toString();
+        const QString userId = auth.value("user").toObject().value("id").toString();
+        if (!succeeded || token.isEmpty() || userId.isEmpty())
+        {
+            ui->saveTopicsToCloudBtn->setEnabled(true);
+            ui->loadTopicsFromCloudBtn->setEnabled(true);
+            QMessageBox::warning(this, "Supabase sign in",
+                                 succeeded ? "The sign-in response was invalid."
+                                           : QString("Sign in failed (HTTP %1): %2").arg(status).arg(error));
+            return;
+        }
+        finishTopicSync(save, token, userId, snapshot, baseUrl, apiKey);
+    });
+}
+
+void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QString &userId,
+                                 const QJsonObject &snapshot, const QUrl &baseUrl,
+                                 const QByteArray &apiKey)
+{
+    QUrl url(baseUrl);
+    url.setPath("/rest/v1/mywindowsapp_topic_snapshots");
+    QUrlQuery query;
+    if (save)
+        query.addQueryItem("on_conflict", "user_id");
+    else
+    {
+        query.addQueryItem("select", "topics");
+        query.addQueryItem("user_id", "eq." + userId);
+    }
+    url.setQuery(query);
+
+    QNetworkRequest request(url);
+    request.setRawHeader("apikey", apiKey);
+    request.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(30000);
+
+    QNetworkReply *reply;
+    if (save)
+    {
+        request.setRawHeader("Prefer", "resolution=merge-duplicates,return=minimal");
+        const QJsonObject row{{"user_id", userId}, {"topics", snapshot}};
+        reply = networkManager->post(request, QJsonDocument(row).toJson());
+    }
+    else
+    {
+        reply = networkManager->get(request);
+    }
+
+    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot]() {
+        ui->saveTopicsToCloudBtn->setEnabled(true);
+        ui->loadTopicsFromCloudBtn->setEnabled(true);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+        const QString error = reply->errorString();
+        const bool succeeded = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+        reply->deleteLater();
+        if (!succeeded)
+        {
+            QMessageBox::warning(this, "Cloud sync",
+                                 QString("Cloud %1 failed (HTTP %2): %3")
+                                     .arg(save ? "save" : "load").arg(status).arg(error));
+            return;
+        }
+        if (save)
+        {
+            QMessageBox::information(this, "Cloud sync",
+                                     "Topic snapshot saved. Changes made during the request were not included.");
+            return;
+        }
+        if (ui->devModeCheckBox->isChecked() || topicSnapshot() != snapshot)
+        {
+            QMessageBox::warning(this, "Cloud sync",
+                                 "Local topics changed during the request. Nothing was loaded; try again.");
+            return;
+        }
+
+        QJsonParseError parseError;
+        const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isArray())
+        {
+            QMessageBox::warning(this, "Cloud sync", "The cloud response was invalid. Nothing was loaded.");
+            return;
+        }
+        const QJsonArray rows = document.array();
+        if (rows.isEmpty())
+        {
+            QMessageBox::information(this, "Cloud sync", "No cloud snapshot exists for this account.");
+            return;
+        }
+        if (rows.size() != 1 || !rows.first().isObject()
+            || !rows.first().toObject().value("topics").isObject())
+        {
+            QMessageBox::warning(this, "Cloud sync", "The cloud snapshot was invalid. Nothing was loaded.");
+            return;
+        }
+        const QJsonObject topics = rows.first().toObject().value("topics").toObject();
+        for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
+        {
+            if (!it.value().isObject() || !it.value().toObject().value("notes").isString()
+                || !it.value().toObject().value("incomplete").isBool())
+            {
+                QMessageBox::warning(this, "Cloud sync", "The cloud snapshot was invalid. Nothing was loaded.");
+                return;
+            }
+        }
+
+        QSettings settings;
+        QStringList incomplete = settings.value("incompleteTopics").toStringList();
+        for (QPushButton *btn : findChildren<QPushButton *>())
+        {
+            if (!btn->property("trackedColorButton").toBool() || !topics.contains(btn->objectName()))
+                continue;
+            const QJsonObject topic = topics.value(btn->objectName()).toObject();
+            const QString notes = topic.value("notes").toString();
+            const bool isIncomplete = topic.value("incomplete").toBool();
+            settings.setValue(QString("topicNotes/%1").arg(btn->objectName()), notes);
+            incomplete.removeAll(btn->objectName());
+            if (isIncomplete)
+                incomplete.append(btn->objectName());
+            btn->setProperty("incomplete", isIncomplete);
+            btn->setProperty("hasTopicNotes", !notes.trimmed().isEmpty());
+            updateButtonColor(btn, buttonColorReferenceTime(btn));
+        }
+        settings.setValue("incompleteTopics", incomplete);
+        settings.sync();
+        if (!currentNotesTopic.isEmpty())
+            loadTopicNotes(currentNotesTopic);
+        updateIncompleteTopicsList();
+        if (settings.status() != QSettings::NoError)
+            QMessageBox::warning(this, "Cloud sync", "Topics were loaded, but could not be saved to local settings.");
+        else
+            QMessageBox::information(this, "Cloud sync", "Topic snapshot loaded.");
+    });
 }

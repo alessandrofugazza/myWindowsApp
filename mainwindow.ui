@@ -409,6 +409,32 @@
           <string>No topic selected</string>
          </property>
         </widget>
+        <widget class="QPushButton" name="saveTopicsToCloudBtn">
+         <property name="geometry">
+          <rect>
+           <x>760</x>
+           <y>950</y>
+           <width>110</width>
+           <height>35</height>
+          </rect>
+         </property>
+         <property name="text">
+          <string>Save to cloud</string>
+         </property>
+        </widget>
+        <widget class="QPushButton" name="loadTopicsFromCloudBtn">
+         <property name="geometry">
+          <rect>
+           <x>880</x>
+           <y>950</y>
+           <width>110</width>
+           <height>35</height>
+          </rect>
+         </property>
+         <property name="text">
+          <string>Load from cloud</string>
+         </property>
+        </widget>
         <widget class="QPushButton" name="markIncompleteBtn">
          <property name="enabled">
           <bool>false</bool>
@@ -460,6 +486,8 @@
         <zorder>studyIsDoneBtn</zorder>
         <zorder>topicNotesEdit</zorder>
         <zorder>topicNotesLbl</zorder>
+        <zorder>saveTopicsToCloudBtn</zorder>
+        <zorder>loadTopicsFromCloudBtn</zorder>
         <zorder>markIncompleteBtn</zorder>
         <zorder>incompleteTopicsLbl</zorder>
         <zorder>incompleteTopicsList</zorder>
