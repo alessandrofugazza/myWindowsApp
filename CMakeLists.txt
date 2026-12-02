@@ -18,9 +18,6 @@ qt_add_executable(myWindowsApp
     Models/studybutton.h
     Data/studybuttonrepository.h
     Data/studybuttonrepository.cpp
-    Models/dogownerrating.h
-    Models/dogownerrating.cpp
-    rockwidget.h rockwidget.cpp
     resources.qrc
     # app.rc
 

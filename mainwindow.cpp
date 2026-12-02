@@ -3,7 +3,6 @@
 #include "Helpers/buttonhelpers.h"
 #include "Models/studybutton.h"
 #include "Data/studybuttonrepository.h"
-#include "rockwidget.h"
 
 #include <QAction>
 #include <QCloseEvent>
@@ -58,7 +57,6 @@
 
 #define NOMINMAX
 #include <windows.h>
-#include "Models/dogownerrating.h"
 
 namespace {
 constexpr int kTaskIntervalMinutes = 25;
@@ -170,55 +168,6 @@ MainWindow::MainWindow(QWidget *parent)
 {
     ui->setupUi(this);
     networkManager = new QNetworkAccessManager(this);
-
-    // *****************************************************************************************************************
-    // DEV / COURSE PRACTICE
-    // *****************************************************************************************************************
-
-    QVBoxLayout* layout = new QVBoxLayout(ui->coursePracticeView);
-
-    RockWidget* rockWidget = new RockWidget(ui->coursePracticeView);
-    layout->addWidget(rockWidget);
-
-
-    // *****************************************************************************************************************
-    // FEATURE / DOG OWNER RATING
-    // *****************************************************************************************************************
-
-    m_amountOfTimesOut = ui->amountOfTimesOutSb->value();
-    m_cumulativeTimeOut = ui->cumulativeTimeOutSb->value();
-
-    connect(
-        ui->amountOfTimesOutSb,
-        &QSpinBox::valueChanged,
-        this,
-        &MainWindow::amountOfTimesOutChanged
-        );
-
-    connect(
-        ui->cumulativeTimeOutSb,
-        &QSpinBox::valueChanged,
-        this,
-        &MainWindow::cumulativeTimeOutChanged
-        );
-
-    connect(
-        ui->trainingSessionsAmountSb,
-        &QSpinBox::valueChanged,
-        this,
-        &MainWindow::trainingSessionsAmountChanged
-        );
-
-    connect(this, &MainWindow::dogOwnerRatingChanged, this, [this]()
-            {
-                // qDebug() << "RECEIVING Dog owner rating changed. New score:" << m_dogOwnerRatingScore;
-                ui->dogOwnerRatingScoreLbl->setText(
-                    QString::number(m_dogOwnerRatingScore)
-                    );
-            });
-
-    calculateDogOwnerRating();
-
 
     // *****************************************************************************************************************
     // SIGNALS AND SLOTS CONNECTIONS
@@ -438,32 +387,12 @@ MainWindow::MainWindow(QWidget *parent)
         );
 
     connect(
-        ui->actionDevelopView,
-        &QAction::triggered,
-        this,
-        [this]()
-        {
-            ui->viewsStack->setCurrentWidget(ui->dogOwnerRatingView);
-        }
-        );
-
-    connect(
         ui->actionEdit_Options,
         &QAction::triggered,
         this,
         [this]()
         {
             ui->viewsStack->setCurrentWidget(ui->optionsView);
-        }
-        );
-
-    connect(
-        ui->actionCoursePracticeView,
-        &QAction::triggered,
-        this,
-        [this]()
-        {
-            ui->viewsStack->setCurrentWidget(ui->coursePracticeView);
         }
         );
 
@@ -1278,58 +1207,6 @@ void MainWindow::onResetTopicsBtnClicked()
     statusBar()->showMessage("Topics reset");
 
     writeSettings();
-}
-
-// *****************************************************************************************************************
-// DEVELOP - DOG OWNER RATING
-// *****************************************************************************************************************
-
-void MainWindow::calculateDogOwnerRating()
-{
-    double walksScore =
-        std::min(
-            m_dogOwnerRating.amountOfTimesOut() / 3.0,
-            1.0
-            );
-
-    double timeScore =
-        std::min(
-            m_dogOwnerRating.cumulativeTimeOut() / 120.0,
-            1.0
-            );
-
-    double trainingScore =
-        std::min(
-            m_dogOwnerRating.trainingSessionsAmount() / 2.0,
-            1.0
-            );
-
-    double finalScore =
-        (
-            walksScore * 0.4 +
-            timeScore * 0.4 +
-            trainingScore * 0.2
-            ) * 100.0;
-    m_dogOwnerRatingScore = finalScore;
-    emit dogOwnerRatingChanged();
-}
-
-void MainWindow::amountOfTimesOutChanged(int amountOfTimesOut)
-{
-    m_dogOwnerRating.setAmountOfTimesOut(amountOfTimesOut);
-    calculateDogOwnerRating();
-}
-
-void MainWindow::cumulativeTimeOutChanged(int cumulativeTimeOut)
-{
-    m_dogOwnerRating.setCumulativeTimeOut(cumulativeTimeOut);
-    calculateDogOwnerRating();
-}
-
-void MainWindow::trainingSessionsAmountChanged(int trainingSessionsAmount)
-{
-    m_dogOwnerRating.setTrainingSessionsAmount(trainingSessionsAmount);
-    calculateDogOwnerRating();
 }
 
 // *****************************************************************************************************************

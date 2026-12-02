@@ -18,7 +18,7 @@
     <item>
      <widget class="QStackedWidget" name="viewsStack">
       <property name="currentIndex">
-       <number>3</number>
+       <number>1</number>
       </property>
       <widget class="QWidget" name="otherView">
        <widget class="QWidget" name="otherViewContainer" native="true">
@@ -104,101 +104,6 @@
         </widget>
        </widget>
       </widget>
-      <widget class="QWidget" name="dogOwnerRatingView">
-       <property name="autoFillBackground">
-        <bool>false</bool>
-       </property>
-       <layout class="QVBoxLayout" name="verticalLayout_3">
-        <item>
-         <widget class="QWidget" name="dogOwnerRatingViewContainer" native="true">
-          <widget class="QWidget" name="layoutWidget">
-           <property name="geometry">
-            <rect>
-             <x>0</x>
-             <y>0</y>
-             <width>101</width>
-             <height>30</height>
-            </rect>
-           </property>
-           <layout class="QHBoxLayout" name="horizontalLayout_4">
-            <item>
-             <widget class="QLabel" name="label">
-              <property name="text">
-               <string>Rating: </string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="dogOwnerRatingScoreLbl">
-              <property name="styleSheet">
-               <string notr="true">color: rgb(255, 0, 0);</string>
-              </property>
-              <property name="text">
-               <string>100</string>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-          <widget class="QWidget" name="layoutWidget">
-           <property name="geometry">
-            <rect>
-             <x>16</x>
-             <y>68</y>
-             <width>451</width>
-             <height>131</height>
-            </rect>
-           </property>
-           <layout class="QVBoxLayout" name="verticalLayout_4">
-            <item>
-             <layout class="QHBoxLayout" name="horizontalLayout_5">
-              <item>
-               <widget class="QLabel" name="label_5">
-                <property name="text">
-                 <string>Cumulative time (m) : </string>
-                </property>
-               </widget>
-              </item>
-              <item>
-               <widget class="QSpinBox" name="cumulativeTimeOutSb"/>
-              </item>
-             </layout>
-            </item>
-            <item>
-             <layout class="QHBoxLayout" name="horizontalLayout_6">
-              <item>
-               <widget class="QLabel" name="label_6">
-                <property name="text">
-                 <string>Amount of times out: </string>
-                </property>
-               </widget>
-              </item>
-              <item>
-               <widget class="QSpinBox" name="amountOfTimesOutSb"/>
-              </item>
-             </layout>
-            </item>
-            <item>
-             <layout class="QHBoxLayout" name="horizontalLayout_7">
-              <item>
-               <widget class="QLabel" name="label_7">
-                <property name="text">
-                 <string>Training amount: </string>
-                </property>
-               </widget>
-              </item>
-              <item>
-               <widget class="QSpinBox" name="trainingSessionsAmountSb"/>
-              </item>
-             </layout>
-            </item>
-           </layout>
-          </widget>
-         </widget>
-        </item>
-       </layout>
-      </widget>
-      <widget class="QWidget" name="coursePracticeView"/>
       <widget class="QWidget" name="productionView">
        <layout class="QVBoxLayout" name="productionViewLayout">
         <property name="leftMargin">
@@ -568,8 +473,6 @@
     </property>
     <addaction name="actionProductionView"/>
     <addaction name="actionOtherView"/>
-    <addaction name="actionDevelopView"/>
-    <addaction name="actionCoursePracticeView"/>
    </widget>
    <widget class="QMenu" name="menuOptions">
     <property name="title">
@@ -605,16 +508,6 @@
   <action name="actionEdit_Options">
    <property name="text">
     <string>Edit Options</string>
-   </property>
-  </action>
-  <action name="actionDevelopView">
-   <property name="text">
-    <string>[DEV] Dog Owner Rating</string>
-   </property>
-  </action>
-  <action name="actionCoursePracticeView">
-   <property name="text">
-    <string>[DEV] Course Practice</string>
    </property>
   </action>
  </widget>

@@ -20,9 +20,6 @@ class QTableWidget;
 class QTextEdit;
 class QUrl;
 
-// DEVELOP
-#include "Models/dogownerrating.h"
-
 QT_BEGIN_NAMESPACE
 namespace Ui {
 class MainWindow;
@@ -54,17 +51,6 @@ private slots:
     void onReopenLastTopicBtnClicked();
     void onResetTopicsBtnClicked();
     void onUndoBtnClicked();
-
-    // develop
-
-    void calculateDogOwnerRating();
-    void amountOfTimesOutChanged(int amountOfTimesOut);
-    void cumulativeTimeOutChanged(int cumulativeTimeOut);
-    void trainingSessionsAmountChanged(int trainingSessionsAmount);
-    // void didTrainingChanged(bool didTraining);
-
-signals:
-    void dogOwnerRatingChanged();
 
 private:
     // CHECK maybe missing this? QAction * quitAction;
@@ -120,14 +106,6 @@ private:
     QDateTime trackingStartedAt;
 
     QDateTime buttonColorReferenceTime(QPushButton *btn) const;
-
-    // develop
-    DogOwnerRating m_dogOwnerRating;
-    double m_dogOwnerRatingScore;
-    int m_amountOfTimesOut;
-    int m_cumulativeTimeOut;
-    int m_trainingSessionsAmount;
-    // bool m_didTraining;
 
     int currentTaskIntervalMinutes = baseTaskMinutes;
     void onStudyIsDoneBtnClicked();
