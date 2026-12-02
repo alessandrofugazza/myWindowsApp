@@ -608,6 +608,16 @@ MainWindow::MainWindow(QWidget *parent)
     connect(taskTimer, &QTimer::timeout, this, [this]()
             {
                 ui->studyIsDoneBtn->setEnabled(getSelectedStudyButton() != nullptr);
+                if (!getSelectedStudyButton() && !currentNotesTopic.isEmpty())
+                {
+                    saveTopicNotes();
+                    currentNotesTopic.clear();
+                    QSettings().setValue("selectedNotesTopic", QString());
+                    const QSignalBlocker notesBlocker(ui->topicNotesEdit);
+                    ui->topicNotesEdit->clear();
+                    ui->topicNotesEdit->setEnabled(false);
+                    ui->topicNotesLbl->setText("No topic selected");
+                }
                 checkTaskWithChance();
             });
     taskTimer->start(1000);
