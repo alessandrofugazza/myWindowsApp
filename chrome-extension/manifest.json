@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "MyWindowsApp Topic Windows",
+  "version": "1.0.0",
+  "description": "Saves and restores topic windows for MyWindowsApp.",
+  "permissions": ["tabs", "tabGroups", "storage", "alarms", "background"],
+  "host_permissions": ["http://127.0.0.1:47872/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html" }
+}

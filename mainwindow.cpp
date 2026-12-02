@@ -2,6 +2,7 @@
 #include "./ui_mainwindow.h"
 #include "Helpers/buttonhelpers.h"
 #include "Helpers/supabasecredential.h"
+#include "Helpers/chromebridge.h"
 #include "Models/studybutton.h"
 #include "Data/studybuttonrepository.h"
 
@@ -53,6 +54,8 @@
 #include <QTextEdit>
 
 #include <QPlainTextEdit>
+#include <QProcess>
+#include <QClipboard>
 #include <QSignalBlocker>
 #include <QPainter>
 #include <QPaintEvent>
@@ -63,6 +66,42 @@
 
 namespace {
 constexpr int kTaskIntervalMinutes = 25;
+
+struct ChromeWindow
+{
+    HWND handle;
+    QString title;
+};
+
+BOOL CALLBACK collectChromeWindows(HWND handle, LPARAM parameter)
+{
+    if (!IsWindowVisible(handle) || GetWindow(handle, GW_OWNER))
+        return TRUE;
+    wchar_t className[128]{};
+    if (!GetClassNameW(handle, className, 128)
+        || QString::fromWCharArray(className) != "Chrome_WidgetWin_1")
+        return TRUE;
+    DWORD processId = 0;
+    GetWindowThreadProcessId(handle, &processId);
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (!process)
+        return TRUE;
+    wchar_t path[32768]{};
+    DWORD length = 32768;
+    const bool chrome = QueryFullProcessImageNameW(process, 0, path, &length)
+        && QFileInfo(QString::fromWCharArray(path, length)).fileName().compare("chrome.exe", Qt::CaseInsensitive) == 0;
+    CloseHandle(process);
+    if (!chrome)
+        return TRUE;
+    const int titleLength = GetWindowTextLengthW(handle);
+    if (titleLength <= 0)
+        return TRUE;
+    QVector<wchar_t> title(titleLength + 1);
+    const int copied = GetWindowTextW(handle, title.data(), title.size());
+    if (copied > 0)
+        reinterpret_cast<QList<ChromeWindow> *>(parameter)->append({handle, QString::fromWCharArray(title.data(), copied)});
+    return TRUE;
+}
 
 QString credentialTarget(const QUrl &baseUrl)
 {
@@ -178,6 +217,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     ui->setupUi(this);
     networkManager = new QNetworkAccessManager(this);
+    chromeBridge = new ChromeBridge(this);
 
     // *****************************************************************************************************************
     // SIGNALS AND SLOTS CONNECTIONS
@@ -597,6 +637,10 @@ void MainWindow::finishCurrentStudy()
 
         return;
     }
+
+    if (!activeChromeTopic.isEmpty()
+        && !captureChromeTopic(activeChromeTopic, true))
+        return;
 
     QDateTime lastDone =
         QDateTime::currentDateTime();
@@ -1032,7 +1076,6 @@ bool MainWindow::activateWindowByTitle(const QString &target)
     qDebug() << "Window with exact title" << target << "not found.";
     return false;
 }
-
 void MainWindow::resetChanceTimer()
 {
     chanceStartTime = QDateTime::currentDateTime();
@@ -1080,6 +1123,11 @@ void MainWindow::onTaskIsDoneBtnClicked()
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (chromeBusy)
+    {
+        event->ignore();
+        return;
+    }
     if (allowClose)
     {
         writeSettings();
@@ -1099,12 +1147,16 @@ void MainWindow::closeEvent(QCloseEvent *event)
                 "Close without saving to the cloud? Unsaved topic edits will be lost.",
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
         {
+            if (!activeChromeTopic.isEmpty() && !captureChromeTopic(activeChromeTopic, true))
+                return;
             allowClose = true;
             writeSettings();
             QMainWindow::closeEvent(event);
         }
         return;
     }
+    if (!activeChromeTopic.isEmpty() && !captureChromeTopic(activeChromeTopic, true))
+        return;
     writeSettings();
     closeAfterSync = true;
     if (!syncTopicsWithSupabase(true, true))
@@ -1120,6 +1172,12 @@ void MainWindow::onReopenLastTopicBtnClicked()
     }
 
     QPushButton *topic = findChild<QPushButton *>(lastOpenedTopic);
+    if (topic && topic->property("trackedColorButton").toBool()
+        && topic->property("appTitle").toString() == "Chrome")
+    {
+        handleStudyButtonClicked(topic);
+        return;
+    }
     const QString target = topic && topic->property("trackedColorButton").toBool()
         ? topic->property("displayName").toString() : lastOpenedTopic;
     if (!activateWindowByTitle(target))
@@ -1516,17 +1574,200 @@ void MainWindow::saveStudyButtonOrder()
         QSettings().setValue("studyButtons/order", studyButtonOrder());
 }
 
+bool MainWindow::isValidChromeSnapshot(const QJsonObject &snapshot) const
+{
+    if (!snapshot.value("tabs").isArray() || !snapshot.value("groups").isArray())
+        return false;
+    const QJsonArray tabs = snapshot.value("tabs").toArray();
+    const QJsonArray groups = snapshot.value("groups").toArray();
+    if (tabs.size() > 2000 || groups.size() > tabs.size())
+        return false;
+    const QSet<QString> colors{"grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"};
+    for (const QJsonValue &value : groups)
+    {
+        const QJsonObject group = value.toObject();
+        if (!value.isObject() || !group.value("title").isString()
+            || !colors.contains(group.value("color").toString())
+            || !group.value("collapsed").isBool())
+            return false;
+    }
+    QSet<int> usedGroups;
+    int activeCount = 0;
+    for (const QJsonValue &value : tabs)
+    {
+        const QJsonObject tab = value.toObject();
+        const QJsonValue group = tab.value("group");
+        if (!value.isObject() || !tab.value("url").isString() || tab.value("url").toString().isEmpty()
+            || !tab.value("pinned").isBool() || !tab.value("active").isBool()
+            || (!group.isNull() && (!group.isDouble() || group.toDouble() != group.toInt()
+                                    || group.toInt() < 0 || group.toInt() >= groups.size())))
+            return false;
+        if (!group.isNull())
+            usedGroups.insert(group.toInt());
+        activeCount += tab.value("active").toBool() ? 1 : 0;
+    }
+    return activeCount <= 1 && usedGroups.size() == groups.size();
+}
+
+bool MainWindow::chromeRequest(const QJsonObject &command, QJsonObject &result,
+                               const std::function<bool()> &prepare)
+{
+    if (chromeBusy || syncBusy)
+        return false;
+    chromeBusy = true;
+    const QStringList paths{
+        qEnvironmentVariable("PROGRAMFILES") + "\\Google\\Chrome\\Application\\chrome.exe",
+        qEnvironmentVariable("PROGRAMFILES(X86)") + "\\Google\\Chrome\\Application\\chrome.exe",
+        qEnvironmentVariable("LOCALAPPDATA") + "\\Google\\Chrome\\Application\\chrome.exe"
+    };
+    for (const QString &path : paths)
+        if (QFileInfo::exists(path))
+        {
+            QProcess::startDetached(path, {"--no-startup-window"});
+            break;
+        }
+    QString error;
+    const bool success = chromeBridge->request(command, result, error, prepare);
+    chromeBusy = false;
+    if (!success)
+        QMessageBox::warning(this, "Chrome topic", error);
+    return success;
+}
+
+bool MainWindow::captureChromeTopic(const QString &topic, bool closeWindow)
+{
+    QJsonObject result;
+    if (!chromeRequest({{"action", "capture"}, {"topic", topic}}, result))
+        return false;
+    if (!result.value("found").toBool())
+    {
+        if (QMessageBox::warning(this, "Chrome topic",
+                "The topic's Chrome window could not be found. Its latest tab changes may be lost. "
+                "Continue using the previously saved tabs?",
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            return false;
+        activeChromeTopic.clear();
+        return true;
+    }
+    const QJsonObject snapshot = result.value("snapshot").toObject();
+    if (!isValidChromeSnapshot(snapshot))
+    {
+        QMessageBox::warning(this, "Chrome topic", "Chrome returned invalid tab data; the window was not closed.");
+        return false;
+    }
+    QSettings settings;
+    settings.setValue("topicTabs/" + topic, QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+    {
+        QMessageBox::warning(this, "Chrome topic", "Could not save tabs locally; the window was not closed.");
+        return false;
+    }
+    if (closeWindow)
+    {
+        if (!chromeRequest({{"action", "close"}, {"topic", topic}, {"expected", snapshot}}, result))
+            return false;
+        activeChromeTopic.clear();
+    }
+    return true;
+}
+
+bool MainWindow::openChromeTopic(QPushButton *button)
+{
+    const QString topic = button->objectName();
+    QSettings settings;
+    const QString key = "topicTabs/" + topic;
+    QJsonObject result;
+    if (!settings.contains(key))
+    {
+        QList<ChromeWindow> windows;
+        EnumWindows(collectChromeWindows, reinterpret_cast<LPARAM>(&windows));
+        QStringList choices{"Start with a new empty window"};
+        for (const ChromeWindow &window : std::as_const(windows))
+            choices.append(QString("%1 (window %2)").arg(window.title)
+                           .arg(reinterpret_cast<quintptr>(window.handle), 0, 16));
+        bool ok = false;
+        const QString choice = QInputDialog::getItem(this, "Import Chrome window",
+            "Choose a named Chrome window to import for " + button->property("displayName").toString()
+                + ", or start empty:", choices, 0, false, &ok);
+        if (!ok)
+            return false;
+        const int index = choices.indexOf(choice) - 1;
+        if (index >= 0)
+        {
+            const HWND handle = windows.at(index).handle;
+            if (!chromeRequest({{"action", "focused"}}, result, [handle]() {
+                    if (!IsWindow(handle))
+                        return false;
+                    if (IsIconic(handle))
+                        ShowWindow(handle, SW_RESTORE);
+                    return SetForegroundWindow(handle) && GetForegroundWindow() == handle;
+                }))
+                return false;
+            const QString expected = QString::number(reinterpret_cast<quintptr>(handle));
+            if (result.value("_foregroundWindow").toString() != expected
+                || !result.value("windowId").isDouble())
+            {
+                QMessageBox::warning(this, "Chrome topic",
+                                     "The selected Chrome window lost focus. Nothing was imported; try again.");
+                return false;
+            }
+            if (!chromeRequest({{"action", "adopt"}, {"topic", topic},
+                                {"windowId", result.value("windowId")}}, result))
+                return false;
+            const QJsonObject snapshot = result.value("snapshot").toObject();
+            if (!isValidChromeSnapshot(snapshot))
+            {
+                QMessageBox::warning(this, "Chrome topic", "Chrome returned invalid tab data.");
+                return false;
+            }
+            settings.setValue(key, QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
+            settings.sync();
+            if (settings.status() != QSettings::NoError)
+            {
+                QMessageBox::warning(this, "Chrome topic", "Could not save the imported tabs locally.");
+                return false;
+            }
+        }
+    }
+    QJsonObject snapshot{{"tabs", QJsonArray{}}, {"groups", QJsonArray{}}};
+    if (settings.contains(key))
+    {
+        snapshot = QJsonDocument::fromJson(settings.value(key).toByteArray()).object();
+        if (!isValidChromeSnapshot(snapshot))
+        {
+            QMessageBox::warning(this, "Chrome topic", "The locally saved tabs are invalid; nothing was opened.");
+            return false;
+        }
+    }
+    if (!chromeRequest({{"action", "open"}, {"topic", topic}, {"snapshot", snapshot}}, result))
+        return false;
+    activeChromeTopic = topic;
+    return true;
+}
+
 void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 {
+    if (chromeBusy || syncBusy)
+        return;
+    if (btn->property("appTitle").toString() == "Chrome")
+    {
+        if (!activeChromeTopic.isEmpty() && activeChromeTopic != btn->objectName()
+            && !captureChromeTopic(activeChromeTopic, true))
+            return;
+        if (!openChromeTopic(btn))
+            return;
+    }
+    else if (!activeChromeTopic.isEmpty() && !captureChromeTopic(activeChromeTopic, true))
+        return;
     loadTopicNotes(btn->objectName());
     if (ui->casualModeCb->isChecked())
     {
         QString appTitle = btn->property("appTitle").toString();
-        QString instanceName = btn->property("displayName").toString();
 
         if (!appTitle.isEmpty())
         {
-            if (appTitle == "Chrome" && activateWindowByTitle(instanceName))
+            if (appTitle == "Chrome")
                 lastOpenedTopic = btn->objectName();
         }
 
@@ -1589,11 +1830,10 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
     }
 
     QString appTitle = btn->property("appTitle").toString();
-    QString instanceName = btn->property("displayName").toString();
 
     if (!appTitle.isEmpty())
     {
-        if (appTitle == "Chrome" && activateWindowByTitle(instanceName))
+        if (appTitle == "Chrome")
             lastOpenedTopic = btn->objectName();
     }
     saveStudyButtonOrder();
@@ -1852,7 +2092,17 @@ void MainWindow::setupCloudSyncControls()
     buttons->addWidget(loadAllFromCloudButton);
     buttons->addStretch();
     layout->addWidget(group, 0, Qt::AlignLeft);
+    auto *chromeGroup = new QGroupBox("Chrome topic windows", ui->optionsView);
+    auto *chromeLayout = new QHBoxLayout(chromeGroup);
+    auto *pairButton = new QPushButton("Copy Chrome extension pairing code", chromeGroup);
+    chromeLayout->addWidget(pairButton);
+    layout->addWidget(chromeGroup, 0, Qt::AlignLeft);
     layout->addStretch();
+    connect(pairButton, &QPushButton::clicked, this, [this]() {
+        QApplication::clipboard()->setText(chromeBridge->pairingCode());
+        QMessageBox::information(this, "Chrome extension",
+            "Pairing code copied. Paste it into the MyWindowsApp extension in Chrome.");
+    });
     connect(saveAllToCloudButton, &QPushButton::clicked, this,
             [this]() { syncTopicsWithSupabase(true); });
     connect(loadAllFromCloudButton, &QPushButton::clicked, this,
@@ -2128,6 +2378,12 @@ QJsonObject MainWindow::topicSnapshot() const
         QJsonObject topic;
         topic.insert("notes", settings.value(QString("topicNotes/%1").arg(name)).toString());
         topic.insert("incomplete", btn->property("incomplete").toBool());
+        const QString tabsKey = "topicTabs/" + name;
+        if (settings.contains(tabsKey))
+        {
+            const QJsonObject tabs = QJsonDocument::fromJson(settings.value(tabsKey).toByteArray()).object();
+            topic.insert("browser", tabs);
+        }
         topics.insert(name, topic);
     }
     return topics;
@@ -2327,8 +2583,14 @@ void MainWindow::rememberSyncFingerprint(const QUrl &baseUrl, const QString &use
 
 bool MainWindow::syncTopicsWithSupabase(bool save, bool automatic)
 {
-    if (syncBusy)
+    if (syncBusy || chromeBusy)
         return false;
+    if (!save && !activeChromeTopic.isEmpty())
+    {
+        QMessageBox::warning(this, "Cloud sync",
+                             "Finish the open Chrome topic before loading cloud data.");
+        return false;
+    }
     if (!applyPendingTopicEdits())
         return false;
     if (ui->devModeCheckBox->isChecked())
@@ -2336,6 +2598,8 @@ bool MainWindow::syncTopicsWithSupabase(bool save, bool automatic)
         QMessageBox::warning(this, "Cloud sync", "Disable dev mode before saving or loading topics.");
         return false;
     }
+    if (save && !activeChromeTopic.isEmpty() && !captureChromeTopic(activeChromeTopic, false))
+        return false;
 
     QString urlValue = qEnvironmentVariable("SUPABASE_URL");
     QByteArray apiKey = qgetenv("SUPABASE_ANON_KEY");
@@ -2369,6 +2633,19 @@ bool MainWindow::syncTopicsWithSupabase(bool save, bool automatic)
     }
 
     const QJsonObject snapshot = cloudSnapshot();
+    if (save)
+    {
+        const QJsonObject topics = snapshot.value("topics").toObject();
+        for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
+        {
+            const QJsonObject topic = it.value().toObject();
+            if (topic.contains("browser") && !isValidChromeSnapshot(topic.value("browser").toObject()))
+            {
+                QMessageBox::warning(this, "Cloud sync", "A locally saved Chrome tab list is invalid; nothing was saved.");
+                return false;
+            }
+        }
+    }
     if (snapshot.value("details").toObject().isEmpty()
         || !isValidTopicDetails(snapshot.value("details").toObject()))
     {
@@ -2599,8 +2876,12 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
         const QJsonObject topics = topicsValue.toObject();
         for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
         {
-            if (!it.value().isObject() || !it.value().toObject().value("notes").isString()
-                || !it.value().toObject().value("incomplete").isBool())
+            const QJsonObject topic = it.value().toObject();
+            if (!it.value().isObject() || !topic.value("notes").isString()
+                || !topic.value("incomplete").isBool()
+                || (topic.contains("browser")
+                    && (!topic.value("browser").isObject()
+                        || !isValidChromeSnapshot(topic.value("browser").toObject()))))
             {
                 setCloudSyncBusy(false);
                 QMessageBox::warning(this, "Cloud sync", "The cloud snapshot is invalid. Nothing was changed.");
@@ -2666,6 +2947,13 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
             for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
                 if (!currentTopics.contains(it.key()))
                     currentTopics.insert(it.key(), it.value());
+                else if (!currentTopics.value(it.key()).toObject().contains("browser")
+                         && it.value().toObject().contains("browser"))
+                {
+                    QJsonObject currentTopic = currentTopics.value(it.key()).toObject();
+                    currentTopic.insert("browser", it.value().toObject().value("browser"));
+                    currentTopics.insert(it.key(), currentTopic);
+                }
             toSave.insert("topics", currentTopics);
 
             if (hasState)
@@ -2738,6 +3026,9 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
             const QString notes = topic.value("notes").toString();
             const bool isIncomplete = topic.value("incomplete").toBool();
             settings.setValue(QString("topicNotes/%1").arg(btn->objectName()), notes);
+            if (topic.contains("browser"))
+                settings.setValue("topicTabs/" + btn->objectName(),
+                                  QJsonDocument(topic.value("browser").toObject()).toJson(QJsonDocument::Compact));
             incomplete.removeAll(btn->objectName());
             if (isIncomplete)
                 incomplete.append(btn->objectName());

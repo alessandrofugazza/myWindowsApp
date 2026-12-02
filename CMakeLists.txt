@@ -17,6 +17,8 @@ qt_add_executable(myWindowsApp
     Helpers/buttonhelpers.cpp
     Helpers/supabasecredential.h
     Helpers/supabasecredential.cpp
+    Helpers/chromebridge.h
+    Helpers/chromebridge.cpp
     Models/studybutton.h
     Data/studybuttonrepository.h
     Data/studybuttonrepository.cpp

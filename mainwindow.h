@@ -12,8 +12,10 @@
 #include <QMessageBox>
 #include <QRandomGenerator>
 #include <QJsonObject>
+#include <functional>
 
 class QNetworkAccessManager;
+class ChromeBridge;
 class QComboBox;
 class QLineEdit;
 class QTableWidget;
@@ -64,6 +66,14 @@ private:
 
     bool activateWindowByTitle(const QString &target);
     void handleWindowButton(QPushButton *btn, const QString &target);
+    bool captureChromeTopic(const QString &topic, bool closeWindow);
+    bool openChromeTopic(QPushButton *button);
+    bool chromeRequest(const QJsonObject &command, QJsonObject &result,
+                       const std::function<bool()> &prepare = {});
+    bool isValidChromeSnapshot(const QJsonObject &snapshot) const;
+    ChromeBridge *chromeBridge = nullptr;
+    QString activeChromeTopic;
+    bool chromeBusy = false;
 
     void readSettings();
     void writeSettings();

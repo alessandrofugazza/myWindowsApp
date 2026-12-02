@@ -26,7 +26,31 @@
    has manual **Save everything to cloud** and **Load everything from cloud**
    buttons. Automatic and manual sync cover topic details, notes, incomplete
    status, study history and ordering, active topic, task timer and status,
-   last opened topic, selected notes, casual mode, and button-color duration.
+   last opened topic, selected notes, casual mode, button-color duration, and
+   saved Chrome tabs and tab groups. Tab URLs are stored locally and in your
+   Supabase account; avoid putting secrets in URLs.
+
+## Chrome topic windows
+
+1. In Chrome, open `chrome://extensions`, enable **Developer mode**, choose
+   **Load unpacked**, and select the `chrome-extension` folder from this
+   project. Install it in the Chrome profile containing your topic windows.
+2. In the app, choose **Options > Edit Options > Copy Chrome extension pairing
+   code**. Click the extension's toolbar icon, paste the code, and connect.
+   Repeat setup on the other computer; each computer has its own code.
+3. On the first click for a topic with no saved tabs, choose an existing Chrome
+   window by its Windows title (including a custom window name), or start with
+   an empty window. Import each existing topic window this way before closing
+   it. The selected window is briefly focused to identify it in the extension.
+
+Switching topics or finishing a study saves the current window's URLs, tab
+order, pinned tabs, active tab, and group names, colors and collapsed state,
+then closes that window. Reopening restores them in a new Chrome window.
+Closing the app also saves and closes its active topic window before cloud sync.
+Chrome must be available and the extension connected. If capturing or saving
+fails, the app does not intentionally close the window. Pages requiring login
+depend on the Chrome profile's own session; form contents and other unsaved page
+state are not restored. Chrome may restrict some internal or file URLs.
 
 Saving replaces the account's previous cloud data; loading replaces the current
 data. If cloud data changed on another computer, the app asks before replacing
