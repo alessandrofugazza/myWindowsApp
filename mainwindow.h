@@ -16,8 +16,8 @@
 class QNetworkAccessManager;
 class QComboBox;
 class QLineEdit;
-class QPlainTextEdit;
 class QTableWidget;
+class QTextEdit;
 class QUrl;
 
 // DEVELOP
@@ -158,7 +158,7 @@ private:
     QTableWidget *topicDetailsTable = nullptr;
     QLineEdit *topicNameFilter = nullptr;
     QComboBox *topicPriorityFilter = nullptr;
-    QPlainTextEdit *topicPrioritySummary = nullptr;
+    QTextEdit *topicPrioritySummary = nullptr;
     QPushButton *saveTopicDetailsButton = nullptr;
     QPushButton *loadTopicDetailsButton = nullptr;
     QJsonObject loadedTopicDetails;

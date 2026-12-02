@@ -48,6 +48,7 @@
 #include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
+#include <QTextEdit>
 
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
@@ -1914,7 +1915,7 @@ void MainWindow::setupTopicDetailsView()
     content->addWidget(topicDetailsTable, 1);
     auto *summaryGroup = new QGroupBox("Topics by priority", group);
     auto *summaryLayout = new QVBoxLayout(summaryGroup);
-    topicPrioritySummary = new QPlainTextEdit(summaryGroup);
+    topicPrioritySummary = new QTextEdit(summaryGroup);
     topicPrioritySummary->setObjectName("topicPrioritySummary");
     topicPrioritySummary->setReadOnly(true);
     summaryLayout->addWidget(topicPrioritySummary);
@@ -1983,10 +1984,18 @@ void MainWindow::updateTopicDetailsFilter()
     for (auto it = groups.begin(); it != groups.end(); ++it)
     {
         it.value().sort(Qt::CaseInsensitive);
-        summary.append(QString("Priority %1 (%2)\n%3")
-                           .arg(it.key()).arg(it.value().size()).arg(it.value().join(", ")));
+        QStringList topics;
+        for (const QString &name : std::as_const(it.value()))
+            topics.append(name.toHtmlEscaped());
+        summary.append(QString("<p style=\"margin-top: 12px; margin-bottom: 4px; "
+                               "font-weight: bold;\">Priority %1 (%2)</p>"
+                               "<p style=\"margin-top: 0; margin-bottom: 0; margin-left: 12px;\">%3</p>")
+                           .arg(it.key()).arg(it.value().size()).arg(topics.join("<br>")));
     }
-    topicPrioritySummary->setPlainText(summary.isEmpty() ? "No matching topics." : summary.join("\n\n"));
+    if (summary.isEmpty())
+        topicPrioritySummary->setPlainText("No matching topics.");
+    else
+        topicPrioritySummary->setHtml(summary.join(""));
 }
 
 QJsonObject MainWindow::topicDetailsFromTable() const
