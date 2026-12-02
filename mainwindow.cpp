@@ -42,6 +42,9 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrlQuery>
+#include <QHeaderView>
+#include <QSpinBox>
+#include <QTableWidget>
 
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
@@ -284,7 +287,7 @@ MainWindow::MainWindow(QWidget *parent)
         [this](QListWidgetItem *item)
         {
             QPushButton *btn =
-                findChild<QPushButton*>(item->text());
+                findChild<QPushButton*>(item->data(Qt::UserRole).toString());
 
             if (btn != nullptr &&
                 btn->property("trackedColorButton").toBool())
@@ -331,6 +334,7 @@ MainWindow::MainWindow(QWidget *parent)
     restoreStudyButtonSettings();
 
     restoreIncompleteTopics();
+    setupTopicDetailsView();
 
 
 
@@ -1126,10 +1130,15 @@ void MainWindow::onReopenLastTopicBtnClicked()
         return;
     }
 
-    if (!activateWindowByTitle(lastOpenedTopic))
+    QPushButton *topic = findChild<QPushButton *>(lastOpenedTopic);
+    const QString target = topic && topic->property("trackedColorButton").toBool()
+        ? topic->property("displayName").toString() : lastOpenedTopic;
+    if (!activateWindowByTitle(target))
     {
-        QMessageBox::warning(this, "Topic not found", QString("Could not find a window with title '%1'.").arg(lastOpenedTopic));
+        QMessageBox::warning(this, "Topic not found", QString("Could not find a window with title '%1'.").arg(target));
     }
+    else if (topic && topic->property("trackedColorButton").toBool())
+        lastOpenedTopic = topic->objectName();
 }
 
 void MainWindow::onResetTopicsBtnClicked()
@@ -1388,6 +1397,7 @@ void MainWindow::setupStudyButtons()
         btn->setProperty("hasTopicNotes", !QSettings().value(
                                                           QString("topicNotes/%1").arg(button.name)).toString().trimmed().isEmpty());
         btn->setProperty("priority", button.priority);
+        btn->setProperty("displayName", button.name);
         btn->setProperty("appTitle", button.appTitle);
         btn->setProperty("originalIndex", studyButtonIndex);
         ++studyButtonIndex;
@@ -1531,12 +1541,12 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
     if (ui->casualModeCb->isChecked())
     {
         QString appTitle = btn->property("appTitle").toString();
-        QString instanceName = btn->objectName();
+        QString instanceName = btn->property("displayName").toString();
 
         if (!appTitle.isEmpty())
         {
-            if (appTitle == "Chrome")
-                activateWindowByTitle(instanceName);
+            if (appTitle == "Chrome" && activateWindowByTitle(instanceName))
+                lastOpenedTopic = btn->objectName();
         }
 
         return;
@@ -1600,12 +1610,12 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
     }
 
     QString appTitle = btn->property("appTitle").toString();
-    QString instanceName = btn->objectName();
+    QString instanceName = btn->property("displayName").toString();
 
     if (!appTitle.isEmpty())
     {
-        if (appTitle == "Chrome")
-            activateWindowByTitle(instanceName);
+        if (appTitle == "Chrome" && activateWindowByTitle(instanceName))
+            lastOpenedTopic = btn->objectName();
     }
 }
 
@@ -1683,11 +1693,11 @@ void MainWindow::loadTopicNotes(const QString &topicName)
         settings.value(key, "").toString()
         );
 
-    ui->topicNotesLbl->setText(topicName + " — Notes");
+    QPushButton *btn = findChild<QPushButton *>(topicName);
+    ui->topicNotesLbl->setText((btn ? btn->property("displayName").toString() : topicName) + " — Notes");
 
     ui->topicNotesEdit->setEnabled(true);
 
-    QPushButton *btn = findChild<QPushButton *>(topicName);
     if (btn != nullptr &&
         btn->property("trackedColorButton").toBool())
     {
@@ -1740,7 +1750,7 @@ void MainWindow::updateIncompleteTopicsList()
 {
     ui->incompleteTopicsList->clear();
 
-    QStringList incompleteTopics;
+    QList<QPushButton *> incompleteTopics;
 
     QList<QPushButton*> buttons = findChildren<QPushButton*>();
 
@@ -1752,12 +1762,18 @@ void MainWindow::updateIncompleteTopicsList()
         if (!btn->property("incomplete").toBool())
             continue;
 
-        incompleteTopics.append(btn->objectName());
+        incompleteTopics.append(btn);
     }
 
-    incompleteTopics.sort(Qt::CaseInsensitive);
-
-    ui->incompleteTopicsList->addItems(incompleteTopics);
+    std::sort(incompleteTopics.begin(), incompleteTopics.end(), [](QPushButton *a, QPushButton *b) {
+        return QString::compare(a->property("displayName").toString(),
+                                b->property("displayName").toString(), Qt::CaseInsensitive) < 0;
+    });
+    for (QPushButton *btn : std::as_const(incompleteTopics))
+    {
+        auto *item = new QListWidgetItem(btn->property("displayName").toString(), ui->incompleteTopicsList);
+        item->setData(Qt::UserRole, btn->objectName());
+    }
 
     ui->incompleteTopicsLbl->setText(
         QString("Incomplete topics (%1)")
@@ -1839,6 +1855,157 @@ void MainWindow::restoreIncompleteTopics()
     updateIncompleteTopicsList();
 }
 
+void MainWindow::setupTopicDetailsView()
+{
+    auto *view = new QWidget(ui->viewsStack);
+    auto *layout = new QVBoxLayout(view);
+    layout->addWidget(new QLabel("Edit topic names and priorities, then save them to the cloud. "
+                                 "Load from the cloud first each time the app starts.", view));
+    topicDetailsTable = new QTableWidget(view);
+    topicDetailsTable->setColumnCount(2);
+    topicDetailsTable->setHorizontalHeaderLabels({"Name", "Priority"});
+    topicDetailsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    topicDetailsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    layout->addWidget(topicDetailsTable);
+    auto *buttons = new QHBoxLayout;
+    loadTopicDetailsButton = new QPushButton("Load topic details", view);
+    saveTopicDetailsButton = new QPushButton("Save topic details", view);
+    buttons->addWidget(loadTopicDetailsButton);
+    buttons->addWidget(saveTopicDetailsButton);
+    buttons->addStretch();
+    layout->addLayout(buttons);
+    ui->viewsStack->addWidget(view);
+    auto *action = ui->menuSections->addAction("Topic details");
+    connect(action, &QAction::triggered, this, [this, view]() {
+        ui->viewsStack->setCurrentWidget(view);
+    });
+    connect(loadTopicDetailsButton, &QPushButton::clicked, this,
+            [this]() { syncTopicsWithSupabase(false, true); });
+    connect(saveTopicDetailsButton, &QPushButton::clicked, this,
+            [this]() { syncTopicsWithSupabase(true, true); });
+    refreshTopicDetailsTable();
+}
+
+void MainWindow::refreshTopicDetailsTable()
+{
+    QList<QPushButton *> buttons;
+    for (QPushButton *btn : findChildren<QPushButton *>())
+        if (btn->property("trackedColorButton").toBool())
+            buttons.append(btn);
+    std::sort(buttons.begin(), buttons.end(), [](QPushButton *a, QPushButton *b) {
+        return a->property("originalIndex").toInt() < b->property("originalIndex").toInt();
+    });
+    topicDetailsTable->setRowCount(buttons.size());
+    for (int row = 0; row < buttons.size(); ++row)
+    {
+        QPushButton *btn = buttons.at(row);
+        auto *name = new QTableWidgetItem(btn->property("displayName").toString());
+        name->setData(Qt::UserRole, btn->objectName());
+        topicDetailsTable->setItem(row, 0, name);
+        auto *priority = new QSpinBox(topicDetailsTable);
+        priority->setRange(1, 99);
+        priority->setValue(btn->property("priority").toInt());
+        topicDetailsTable->setCellWidget(row, 1, priority);
+    }
+}
+
+QJsonObject MainWindow::topicDetailsFromTable() const
+{
+    QJsonObject details = loadedTopicDetails;
+    QSet<QString> names;
+    for (int row = 0; row < topicDetailsTable->rowCount(); ++row)
+    {
+        QTableWidgetItem *item = topicDetailsTable->item(row, 0);
+        auto *priority = qobject_cast<QSpinBox *>(topicDetailsTable->cellWidget(row, 1));
+        if (!item || !priority)
+            return {};
+        const QString name = item->text().trimmed();
+        if (name.isEmpty() || names.contains(name.toCaseFolded()))
+            return {};
+        names.insert(name.toCaseFolded());
+        details.insert(item->data(Qt::UserRole).toString(),
+                       QJsonObject{{"name", name}, {"priority", priority->value()}});
+    }
+    return details;
+}
+
+void MainWindow::applyTopicDetails(const QJsonObject &details)
+{
+    QList<QPushButton *> buttons;
+    QMap<QString, StudyButton> defaults;
+    for (const StudyButton &button : defaultStudyButtons())
+        defaults.insert(button.name, button);
+    for (QPushButton *btn : findChildren<QPushButton *>())
+    {
+        if (!btn->property("trackedColorButton").toBool())
+            continue;
+        const QJsonObject detail = details.value(btn->objectName()).toObject();
+        const StudyButton fallback = defaults.value(btn->objectName());
+        const QString name = detail.isEmpty() ? fallback.name : detail.value("name").toString();
+        const int priority = detail.isEmpty() ? fallback.priority : detail.value("priority").toInt();
+        btn->setProperty("displayName", name);
+        btn->setProperty("priority", priority);
+        btn->setText(formatButtonText(name));
+        buttons.append(btn);
+    }
+    std::sort(buttons.begin(), buttons.end(), [](QPushButton *a, QPushButton *b) {
+        return a->property("originalIndex").toInt() < b->property("originalIndex").toInt();
+    });
+
+    auto *mainLayout = qobject_cast<QHBoxLayout *>(ui->studyButtonsContainer->layout());
+    for (QPushButton *btn : std::as_const(buttons))
+        btn->setParent(ui->studyButtonsContainer);
+    while (QLayoutItem *item = mainLayout->takeAt(0))
+    {
+        delete item->widget();
+        delete item;
+    }
+    priorityLayouts.clear();
+
+    QFontMetrics metrics(ui->productionViewContainer->font());
+    int width = 0;
+    int height = 0;
+    QSet<int> priorities;
+    for (QPushButton *btn : std::as_const(buttons))
+    {
+        const QSize size = metrics.size(Qt::TextShowMnemonic, btn->text());
+        width = qMax(width, size.width());
+        height = qMax(height, size.height());
+        priorities.insert(btn->property("priority").toInt());
+    }
+    width += 64;
+    height += 20;
+    QList<int> sortedPriorities = priorities.values();
+    std::sort(sortedPriorities.begin(), sortedPriorities.end());
+    for (int priority : std::as_const(sortedPriorities))
+    {
+        auto *column = new QWidget(ui->studyButtonsContainer);
+        column->setFixedWidth(width);
+        auto *columnLayout = new QVBoxLayout(column);
+        columnLayout->setSpacing(10);
+        columnLayout->setContentsMargins(0, 0, 0, 0);
+        columnLayout->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+        auto *title = new QLabel(QString("Priority %1").arg(priority), column);
+        title->setFixedWidth(width);
+        title->setAlignment(Qt::AlignCenter);
+        columnLayout->addWidget(title);
+        priorityLayouts.insert(priority, columnLayout);
+        mainLayout->addWidget(column);
+    }
+    for (QPushButton *btn : std::as_const(buttons))
+    {
+        btn->setFixedSize(width, height);
+        priorityLayouts.value(btn->property("priority").toInt())->addWidget(btn);
+        btn->show();
+    }
+    for (QVBoxLayout *column : std::as_const(priorityLayouts))
+        column->addStretch();
+    if (!currentNotesTopic.isEmpty())
+        loadTopicNotes(currentNotesTopic);
+    updateIncompleteTopicsList();
+    refreshTopicDetailsTable();
+}
+
 QJsonObject MainWindow::topicSnapshot() const
 {
     QSettings settings;
@@ -1857,7 +2024,7 @@ QJsonObject MainWindow::topicSnapshot() const
     return topics;
 }
 
-void MainWindow::syncTopicsWithSupabase(bool save)
+void MainWindow::syncTopicsWithSupabase(bool save, bool details)
 {
     if (ui->devModeCheckBox->isChecked())
     {
@@ -1896,9 +2063,23 @@ void MainWindow::syncTopicsWithSupabase(bool save)
         return;
     }
 
-    const QString warning = save
-        ? "Replace the saved cloud snapshot with the current notes and incomplete statuses?"
-        : "Replace local notes and incomplete statuses with the saved cloud snapshot?";
+    if (details && save && !topicDetailsLoaded)
+    {
+        QMessageBox::warning(this, "Topic details", "Load topic details for this account before saving.");
+        return;
+    }
+    const QJsonObject snapshot = details && save ? topicDetailsFromTable()
+                                                : details ? QJsonObject() : topicSnapshot();
+    if (details && save && snapshot.isEmpty())
+    {
+        QMessageBox::warning(this, "Topic details", "Each topic needs a unique, non-empty name.");
+        return;
+    }
+    const QString warning = details
+        ? (save ? "Replace the cloud topic names and priorities with these edits?"
+                : "Discard topic detail edits and load names and priorities from the cloud?")
+        : (save ? "Replace the saved cloud snapshot with the current notes and incomplete statuses?"
+                : "Replace local notes and incomplete statuses with the saved cloud snapshot?");
     if (QMessageBox::question(this, "Cloud sync", warning,
                               QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
         != QMessageBox::Yes)
@@ -1924,16 +2105,21 @@ void MainWindow::syncTopicsWithSupabase(bool save)
         return;
     }
 
-    QSettings settings;
-    settings.sync();
-    if (settings.status() != QSettings::NoError)
+    if (!details)
     {
-        QMessageBox::warning(this, "Cloud sync", "Local settings could not be read or saved.");
-        return;
+        QSettings settings;
+        settings.sync();
+        if (settings.status() != QSettings::NoError)
+        {
+            QMessageBox::warning(this, "Cloud sync", "Local settings could not be read or saved.");
+            return;
+        }
     }
-    const QJsonObject snapshot = topicSnapshot();
     ui->saveTopicsToCloudBtn->setEnabled(false);
     ui->loadTopicsFromCloudBtn->setEnabled(false);
+    saveTopicDetailsButton->setEnabled(false);
+    loadTopicDetailsButton->setEnabled(false);
+    topicDetailsTable->setEnabled(false);
     QUrl url = baseUrl;
     url.setPath("/auth/v1/token");
     QUrlQuery query;
@@ -1946,7 +2132,7 @@ void MainWindow::syncTopicsWithSupabase(bool save)
     request.setTransferTimeout(30000);
     const QJsonObject credentials{{"email", email}, {"password", password}};
     QNetworkReply *reply = networkManager->post(request, QJsonDocument(credentials).toJson());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, baseUrl, apiKey]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, baseUrl, apiKey, details]() {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         const QString error = reply->errorString();
@@ -1960,21 +2146,35 @@ void MainWindow::syncTopicsWithSupabase(bool save)
         {
             ui->saveTopicsToCloudBtn->setEnabled(true);
             ui->loadTopicsFromCloudBtn->setEnabled(true);
+            saveTopicDetailsButton->setEnabled(true);
+            loadTopicDetailsButton->setEnabled(true);
+            topicDetailsTable->setEnabled(true);
             QMessageBox::warning(this, "Supabase sign in",
                                  succeeded ? "The sign-in response was invalid."
                                            : QString("Sign in failed (HTTP %1): %2").arg(status).arg(error));
             return;
         }
-        finishTopicSync(save, token, userId, snapshot, baseUrl, apiKey);
+        if (details && save && userId != topicDetailsUserId)
+        {
+            ui->saveTopicsToCloudBtn->setEnabled(true);
+            ui->loadTopicsFromCloudBtn->setEnabled(true);
+            saveTopicDetailsButton->setEnabled(true);
+            loadTopicDetailsButton->setEnabled(true);
+            topicDetailsTable->setEnabled(true);
+            QMessageBox::warning(this, "Topic details", "Load topic details for this account before saving.");
+            return;
+        }
+        finishTopicSync(save, token, userId, snapshot, baseUrl, apiKey, details);
     });
 }
 
 void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QString &userId,
                                  const QJsonObject &snapshot, const QUrl &baseUrl,
-                                 const QByteArray &apiKey)
+                                 const QByteArray &apiKey, bool details)
 {
     QUrl url(baseUrl);
-    url.setPath("/rest/v1/mywindowsapp_topic_snapshots");
+    url.setPath(details ? "/rest/v1/mywindowsapp_topic_details"
+                        : "/rest/v1/mywindowsapp_topic_snapshots");
     QUrlQuery query;
     if (save)
         query.addQueryItem("on_conflict", "user_id");
@@ -2004,9 +2204,12 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
         reply = networkManager->get(request);
     }
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, details, userId]() {
         ui->saveTopicsToCloudBtn->setEnabled(true);
         ui->loadTopicsFromCloudBtn->setEnabled(true);
+        saveTopicDetailsButton->setEnabled(true);
+        loadTopicDetailsButton->setEnabled(true);
+        topicDetailsTable->setEnabled(true);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         const QString error = reply->errorString();
@@ -2021,11 +2224,18 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
         }
         if (save)
         {
+            if (details)
+            {
+                loadedTopicDetails = snapshot;
+                applyTopicDetails(snapshot);
+                QMessageBox::information(this, "Topic details", "Topic names and priorities saved.");
+                return;
+            }
             QMessageBox::information(this, "Cloud sync",
                                      "Topic snapshot saved. Changes made during the request were not included.");
             return;
         }
-        if (ui->devModeCheckBox->isChecked() || topicSnapshot() != snapshot)
+        if (ui->devModeCheckBox->isChecked() || (!details && topicSnapshot() != snapshot))
         {
             QMessageBox::warning(this, "Cloud sync",
                                  "Local topics changed during the request. Nothing was loaded; try again.");
@@ -2042,6 +2252,16 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
         const QJsonArray rows = document.array();
         if (rows.isEmpty())
         {
+            if (details)
+            {
+                loadedTopicDetails = {};
+                topicDetailsLoaded = true;
+                topicDetailsUserId = userId;
+                applyTopicDetails({});
+                QMessageBox::information(this, "Topic details",
+                                         "No saved topic details exist. Edit the defaults and save them.");
+                return;
+            }
             QMessageBox::information(this, "Cloud sync", "No cloud snapshot exists for this account.");
             return;
         }
@@ -2052,6 +2272,28 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
             return;
         }
         const QJsonObject topics = rows.first().toObject().value("topics").toObject();
+        if (details)
+        {
+            for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
+            {
+                const QJsonObject detail = it.value().toObject();
+                const QJsonValue name = detail.value("name");
+                const QJsonValue priority = detail.value("priority");
+                if (!it.value().isObject() || !name.isString() || name.toString().trimmed().isEmpty()
+                    || !priority.isDouble() || priority.toDouble() != priority.toInt()
+                    || priority.toInt() < 1 || priority.toInt() > 99)
+                {
+                    QMessageBox::warning(this, "Topic details", "The cloud topic details are invalid. Nothing was loaded.");
+                    return;
+                }
+            }
+            loadedTopicDetails = topics;
+            topicDetailsLoaded = true;
+            topicDetailsUserId = userId;
+            applyTopicDetails(topics);
+            QMessageBox::information(this, "Topic details", "Topic names and priorities loaded.");
+            return;
+        }
         for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
         {
             if (!it.value().isObject() || !it.value().toObject().value("notes").isString()

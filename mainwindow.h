@@ -14,6 +14,7 @@
 #include <QJsonObject>
 
 class QNetworkAccessManager;
+class QTableWidget;
 class QUrl;
 
 // DEVELOP
@@ -140,12 +141,22 @@ private:
     void restoreIncompleteTopics();
     void saveIncompleteTopics();
     QJsonObject topicSnapshot() const;
-    void syncTopicsWithSupabase(bool save);
+    void setupTopicDetailsView();
+    void refreshTopicDetailsTable();
+    QJsonObject topicDetailsFromTable() const;
+    void applyTopicDetails(const QJsonObject &details);
+    void syncTopicsWithSupabase(bool save, bool details = false);
     void finishTopicSync(bool save, const QString &accessToken, const QString &userId,
                          const QJsonObject &snapshot, const QUrl &baseUrl,
-                         const QByteArray &apiKey);
+                         const QByteArray &apiKey, bool details);
 
     QNetworkAccessManager *networkManager = nullptr;
+    QTableWidget *topicDetailsTable = nullptr;
+    QPushButton *saveTopicDetailsButton = nullptr;
+    QPushButton *loadTopicDetailsButton = nullptr;
+    QJsonObject loadedTopicDetails;
+    bool topicDetailsLoaded = false;
+    QString topicDetailsUserId;
 
     QPushButton *getSelectedStudyButton() const;
 
