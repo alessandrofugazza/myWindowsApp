@@ -1,7 +1,8 @@
 -- Run in the Supabase SQL editor for your existing project.
 create table public.mywindowsapp_topic_snapshots (
     user_id uuid primary key references auth.users(id) on delete cascade,
-    topics jsonb not null
+    topics jsonb not null,
+    app_state jsonb
 );
 
 alter table public.mywindowsapp_topic_snapshots enable row level security;

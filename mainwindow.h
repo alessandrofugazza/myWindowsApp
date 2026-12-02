@@ -100,6 +100,9 @@ private:
     void setupStudyButtons();
 
     void restoreStudyButtonSettings();
+    QStringList studyButtonOrder() const;
+    void reorderStudyButtons(const QStringList &order);
+    void saveStudyButtonOrder();
 
     void handleStudyButtonClicked(QPushButton *btn);
 
@@ -122,25 +125,37 @@ private:
     void restoreIncompleteTopics();
     void saveIncompleteTopics();
     QJsonObject topicSnapshot() const;
+    QJsonObject appStateSnapshot() const;
+    QJsonObject cloudSnapshot() const;
+    bool isValidAppState(const QJsonObject &state) const;
+    bool applyAppState(const QJsonObject &state);
+    void setupCloudSyncControls();
     void setupTopicDetailsView();
     void refreshTopicDetailsTable();
     void updateTopicDetailsFilter();
+    bool applyPendingTopicEdits();
     QJsonObject topicDetailsFromTable() const;
+    bool isValidTopicDetails(const QJsonObject &details) const;
     void applyTopicDetails(const QJsonObject &details);
-    void syncTopicsWithSupabase(bool save, bool details = false);
+    void syncTopicsWithSupabase(bool save);
     void finishTopicSync(bool save, const QString &accessToken, const QString &userId,
                          const QJsonObject &snapshot, const QUrl &baseUrl,
-                         const QByteArray &apiKey, bool details);
+                         const QByteArray &apiKey);
+    void saveCloudSnapshot(const QString &accessToken, const QString &userId,
+                           const QJsonObject &snapshot, const QUrl &baseUrl,
+                           const QByteArray &apiKey);
+    void setCloudSyncBusy(bool busy);
 
     QNetworkAccessManager *networkManager = nullptr;
     QTableWidget *topicDetailsTable = nullptr;
     QLineEdit *topicNameFilter = nullptr;
     QComboBox *topicPriorityFilter = nullptr;
     QTextEdit *topicPrioritySummary = nullptr;
-    QPushButton *saveTopicDetailsButton = nullptr;
-    QPushButton *loadTopicDetailsButton = nullptr;
+    QPushButton *saveAllToCloudButton = nullptr;
+    QPushButton *loadAllFromCloudButton = nullptr;
     QJsonObject loadedTopicDetails;
     bool topicDetailsLoaded = false;
+    bool topicEditPending = false;
     QString topicDetailsUserId;
 
     QPushButton *getSelectedStudyButton() const;

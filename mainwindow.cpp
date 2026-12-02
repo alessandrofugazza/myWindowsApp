@@ -5,6 +5,7 @@
 #include "Data/studybuttonrepository.h"
 
 #include <QAction>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDateTime>
 #include <QDebug>
@@ -235,11 +236,6 @@ MainWindow::MainWindow(QWidget *parent)
         &MainWindow::saveTopicNotes
         );
 
-    connect(ui->saveTopicsToCloudBtn, &QPushButton::clicked, this,
-           [this]() { syncTopicsWithSupabase(true); });
-    connect(ui->loadTopicsFromCloudBtn, &QPushButton::clicked, this,
-           [this]() { syncTopicsWithSupabase(false); });
-
     connect(
         ui->markIncompleteBtn,
         &QPushButton::clicked,
@@ -298,9 +294,15 @@ MainWindow::MainWindow(QWidget *parent)
     // CHECK why here and not before? right after setup
     readSettings();
 
+    const QString savedNotesTopic = QSettings().value("selectedNotesTopic").toString();
     restoreStudyButtonSettings();
+    QPushButton *savedNotesButton = findChild<QPushButton *>(savedNotesTopic);
+    if (!savedNotesTopic.isEmpty() && savedNotesButton
+        && savedNotesButton->property("trackedColorButton").toBool())
+        loadTopicNotes(savedNotesTopic);
 
     restoreIncompleteTopics();
+    setupCloudSyncControls();
     setupTopicDetailsView();
 
 
@@ -328,6 +330,7 @@ MainWindow::MainWindow(QWidget *parent)
                     btn,
                     buttonColorReferenceTime(btn)
                     );
+    connect(ui->casualModeCb, &QCheckBox::toggled, this, [this](bool) { writeSettings(); });
             }
 
             // CHECK why writing entire settings everytime instead of updating just the single value?
@@ -869,6 +872,7 @@ void MainWindow::readSettings()
     lastOpenedTopic = settings.value("lastOpenedTopic", "").toString();
     chanceStartTime = settings.value("chance/startTime", QDateTime::currentDateTime()).toDateTime();
     ui->btnColorTimeSpanSpinbox->setValue(settings.value("buttonColor/timeSpanMinutes", 120).toInt());
+    ui->casualModeCb->setChecked(settings.value("casualMode", false).toBool());
     statusBar()->showMessage(settings.value("statusBar/message", "").toString());
 
     if (!chanceStartTime.isValid())
@@ -917,6 +921,7 @@ void MainWindow::writeSettings()
     settings.setValue("lastOpenedTopic", lastOpenedTopic);
     settings.setValue("chance/startTime", chanceStartTime);
     settings.setValue("buttonColor/timeSpanMinutes", ui->btnColorTimeSpanSpinbox->value());
+    settings.setValue("casualMode", ui->casualModeCb->isChecked());
     settings.setValue("statusBar/message", statusBar()->currentMessage());
     settings.setValue("taskIsTriggered", taskIsTriggered);
     settings.setValue("taskHasStarted", property("taskHasStarted").toBool());
@@ -1206,6 +1211,7 @@ void MainWindow::onResetTopicsBtnClicked()
 
     statusBar()->showMessage("Topics reset");
 
+    saveStudyButtonOrder();
     writeSettings();
 }
 
@@ -1335,11 +1341,8 @@ void MainWindow::restoreStudyButtonSettings()
             loadTopicNotes(btn->objectName());
         }
 
-        if (lastClicked.isValid())
-            btn->setProperty("lastClicked", lastClicked);
-
-        if (lastDone.isValid())
-            btn->setProperty("lastDone", lastDone);
+        btn->setProperty("lastClicked", lastClicked);
+        btn->setProperty("lastDone", lastDone);
 
         updateButtonColor(btn, buttonColorReferenceTime(btn));
     }
@@ -1428,6 +1431,52 @@ void MainWindow::restoreStudyButtonSettings()
                 );
         }
     }
+    if (settings.contains("studyButtons/order"))
+        reorderStudyButtons(settings.value("studyButtons/order").toStringList());
+}
+
+QStringList MainWindow::studyButtonOrder() const
+{
+    QStringList order;
+    for (QVBoxLayout *column : priorityLayouts)
+        for (int i = 0; i < column->count(); ++i)
+        {
+            auto *btn = qobject_cast<QPushButton *>(column->itemAt(i)->widget());
+            if (btn && btn->property("trackedColorButton").toBool())
+                order.append(btn->objectName());
+        }
+    return order;
+}
+
+void MainWindow::reorderStudyButtons(const QStringList &order)
+{
+    QMap<QString, int> ranks;
+    for (int i = 0; i < order.size(); ++i)
+        ranks.insert(order.at(i), i);
+    for (QVBoxLayout *column : priorityLayouts)
+    {
+        QList<QPushButton *> buttons;
+        for (int i = 0; i < column->count(); ++i)
+        {
+            auto *btn = qobject_cast<QPushButton *>(column->itemAt(i)->widget());
+            if (btn && btn->property("trackedColorButton").toBool())
+                buttons.append(btn);
+        }
+        std::stable_sort(buttons.begin(), buttons.end(), [&ranks, &order](QPushButton *a, QPushButton *b) {
+            return ranks.value(a->objectName(), order.size()) < ranks.value(b->objectName(), order.size());
+        });
+        for (QPushButton *btn : std::as_const(buttons))
+        {
+            column->removeWidget(btn);
+            column->insertWidget(qMax(0, column->count() - 1), btn);
+        }
+    }
+}
+
+void MainWindow::saveStudyButtonOrder()
+{
+    if (!ui->devModeCheckBox->isChecked())
+        QSettings().setValue("studyButtons/order", studyButtonOrder());
 }
 
 void MainWindow::handleStudyButtonClicked(QPushButton *btn)
@@ -1491,8 +1540,6 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 
     updateButtonColor(btn, buttonColorReferenceTime(btn));
 
-    writeSettings();
-
     int priority = btn->property("priority").toInt();
     QVBoxLayout *columnLayout = priorityLayouts.value(priority, nullptr);
 
@@ -1512,6 +1559,8 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
         if (appTitle == "Chrome" && activateWindowByTitle(instanceName))
             lastOpenedTopic = btn->objectName();
     }
+    saveStudyButtonOrder();
+    writeSettings();
 }
 
 void MainWindow::onUndoBtnClicked()
@@ -1578,6 +1627,7 @@ void MainWindow::loadTopicNotes(const QString &topicName)
     currentNotesTopic = topicName;
 
     QSettings settings;
+    settings.setValue("selectedNotesTopic", topicName);
 
     QString key = QString("topicNotes/%1")
                       .arg(topicName);
@@ -1750,6 +1800,28 @@ void MainWindow::restoreIncompleteTopics()
     updateIncompleteTopicsList();
 }
 
+void MainWindow::setupCloudSyncControls()
+{
+    auto *layout = new QVBoxLayout(ui->optionsView);
+    ui->optionsViewContainer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    layout->addWidget(ui->optionsViewContainer, 0, Qt::AlignLeft);
+    auto *group = new QGroupBox("Cloud sync", ui->optionsView);
+    auto *buttons = new QHBoxLayout(group);
+    saveAllToCloudButton = new QPushButton("Save everything to cloud", group);
+    saveAllToCloudButton->setObjectName("saveAllToCloudButton");
+    loadAllFromCloudButton = new QPushButton("Load everything from cloud", group);
+    loadAllFromCloudButton->setObjectName("loadAllFromCloudButton");
+    buttons->addWidget(saveAllToCloudButton);
+    buttons->addWidget(loadAllFromCloudButton);
+    buttons->addStretch();
+    layout->addWidget(group, 0, Qt::AlignLeft);
+    layout->addStretch();
+    connect(saveAllToCloudButton, &QPushButton::clicked, this,
+            [this]() { syncTopicsWithSupabase(true); });
+    connect(loadAllFromCloudButton, &QPushButton::clicked, this,
+            [this]() { syncTopicsWithSupabase(false); });
+}
+
 void MainWindow::setupTopicDetailsView()
 {
     auto *view = new QWidget(ui->viewsStack);
@@ -1757,8 +1829,8 @@ void MainWindow::setupTopicDetailsView()
     auto *viewLayout = new QVBoxLayout(view);
     auto *group = new QGroupBox("Topic details", view);
     auto *layout = new QVBoxLayout(group);
-    layout->addWidget(new QLabel("Load from the cloud first. Double-click a name or priority to edit it, "
-                                 "then save to the cloud.", group));
+    layout->addWidget(new QLabel("Double-click a name or priority to edit it. Changes apply immediately; "
+                                 "use Options to save or load everything.", group));
     auto *filters = new QHBoxLayout;
     topicNameFilter = new QLineEdit(group);
     topicNameFilter->setObjectName("topicNameFilter");
@@ -1797,13 +1869,6 @@ void MainWindow::setupTopicDetailsView()
     summaryLayout->addWidget(topicPrioritySummary);
     content->addWidget(summaryGroup, 1);
     layout->addLayout(content, 1);
-    auto *buttons = new QHBoxLayout;
-    loadTopicDetailsButton = new QPushButton("Load topic details", group);
-    saveTopicDetailsButton = new QPushButton("Save topic details", group);
-    buttons->addWidget(loadTopicDetailsButton);
-    buttons->addWidget(saveTopicDetailsButton);
-    buttons->addStretch();
-    layout->addLayout(buttons);
     viewLayout->addWidget(group);
     ui->viewsStack->addWidget(view);
     auto *action = ui->menuOptions->addAction("Edit Topics");
@@ -1811,13 +1876,15 @@ void MainWindow::setupTopicDetailsView()
     connect(action, &QAction::triggered, this, [this, view]() {
         ui->viewsStack->setCurrentWidget(view);
     });
-    connect(loadTopicDetailsButton, &QPushButton::clicked, this,
-            [this]() { syncTopicsWithSupabase(false, true); });
-    connect(saveTopicDetailsButton, &QPushButton::clicked, this,
-            [this]() { syncTopicsWithSupabase(true, true); });
     connect(topicNameFilter, &QLineEdit::textChanged, this, &MainWindow::updateTopicDetailsFilter);
     connect(topicPriorityFilter, &QComboBox::currentIndexChanged, this, &MainWindow::updateTopicDetailsFilter);
     connect(topicDetailsTable, &QTableWidget::itemChanged, this, &MainWindow::updateTopicDetailsFilter);
+    connect(topicDetailsTable, &QTableWidget::itemChanged, this, [this]() {
+        if (topicEditPending)
+            return;
+        topicEditPending = true;
+        QTimer::singleShot(0, this, [this]() { applyPendingTopicEdits(); });
+    });
     refreshTopicDetailsTable();
 }
 
@@ -1880,6 +1947,22 @@ void MainWindow::updateTopicDetailsFilter()
         topicPrioritySummary->setHtml(summary.join(""));
 }
 
+bool MainWindow::applyPendingTopicEdits()
+{
+    if (!topicEditPending)
+        return true;
+    topicEditPending = false;
+    const QJsonObject details = topicDetailsFromTable();
+    if (details.isEmpty() || !isValidTopicDetails(details))
+    {
+        refreshTopicDetailsTable();
+        QMessageBox::warning(this, "Topic details", "Each topic needs a unique, non-empty name and a valid priority.");
+        return false;
+    }
+    applyTopicDetails(details);
+    return true;
+}
+
 QJsonObject MainWindow::topicDetailsFromTable() const
 {
     QJsonObject details = loadedTopicDetails;
@@ -1900,8 +1983,24 @@ QJsonObject MainWindow::topicDetailsFromTable() const
     return details;
 }
 
+bool MainWindow::isValidTopicDetails(const QJsonObject &details) const
+{
+    for (auto it = details.constBegin(); it != details.constEnd(); ++it)
+    {
+        const QJsonObject detail = it.value().toObject();
+        const QJsonValue name = detail.value("name");
+        const QJsonValue priority = detail.value("priority");
+        if (!it.value().isObject() || !name.isString() || name.toString().trimmed().isEmpty()
+            || !priority.isDouble() || priority.toDouble() != priority.toInt()
+            || priority.toInt() < 1 || priority.toInt() > 99)
+            return false;
+    }
+    return true;
+}
+
 void MainWindow::applyTopicDetails(const QJsonObject &details)
 {
+    const QStringList previousOrder = QSettings().value("studyButtons/order", studyButtonOrder()).toStringList();
     QList<QPushButton *> buttons;
     QMap<QString, StudyButton> defaults;
     for (const StudyButton &button : defaultStudyButtons())
@@ -1971,6 +2070,8 @@ void MainWindow::applyTopicDetails(const QJsonObject &details)
     }
     for (QVBoxLayout *column : std::as_const(priorityLayouts))
         column->addStretch();
+    reorderStudyButtons(previousOrder);
+    saveStudyButtonOrder();
     if (!currentNotesTopic.isEmpty())
         loadTopicNotes(currentNotesTopic);
     updateIncompleteTopicsList();
@@ -1995,8 +2096,177 @@ QJsonObject MainWindow::topicSnapshot() const
     return topics;
 }
 
-void MainWindow::syncTopicsWithSupabase(bool save, bool details)
+QJsonObject MainWindow::appStateSnapshot() const
 {
+    QJsonObject buttons;
+    QString activeTopic;
+    for (QPushButton *btn : findChildren<QPushButton *>())
+    {
+        if (!btn->property("trackedColorButton").toBool())
+            continue;
+        const QDateTime clicked = btn->property("lastClicked").toDateTime();
+        const QDateTime done = btn->property("lastDone").toDateTime();
+        buttons.insert(btn->objectName(), QJsonObject{
+            {"lastClicked", clicked.isValid() ? QJsonValue(clicked.toUTC().toString(Qt::ISODateWithMs)) : QJsonValue(QJsonValue::Null)},
+            {"lastDone", done.isValid() ? QJsonValue(done.toUTC().toString(Qt::ISODateWithMs)) : QJsonValue(QJsonValue::Null)}});
+        if (progressIsBeingTracked && btn->property("selected").toBool())
+            activeTopic = btn->objectName();
+    }
+    return QJsonObject{
+        {"version", 1},
+        {"lastOpenedTopic", lastOpenedTopic},
+        {"notesTopic", currentNotesTopic},
+        {"chanceStartTime", chanceStartTime.toUTC().toString(Qt::ISODateWithMs)},
+        {"colorTimeSpanMinutes", ui->btnColorTimeSpanSpinbox->value()},
+        {"casualMode", ui->casualModeCb->isChecked()},
+        {"statusMessage", statusBar()->currentMessage()},
+        {"taskIsTriggered", taskIsTriggered},
+        {"taskHasStarted", property("taskHasStarted").toBool()},
+        {"progressIsBeingTracked", progressIsBeingTracked},
+        {"activeTopic", activeTopic},
+        {"order", QJsonArray::fromStringList(studyButtonOrder())},
+        {"buttons", buttons}};
+}
+
+QJsonObject MainWindow::cloudSnapshot() const
+{
+    return QJsonObject{{"topics", topicSnapshot()}, {"app_state", appStateSnapshot()},
+                       {"details", topicDetailsFromTable()}};
+}
+
+bool MainWindow::isValidAppState(const QJsonObject &state) const
+{
+    const auto validDate = [](const QJsonValue &value, bool nullable) {
+        return (nullable && value.isNull())
+            || (value.isString() && QDateTime::fromString(value.toString(), Qt::ISODateWithMs).isValid());
+    };
+    const QJsonValue minutes = state.value("colorTimeSpanMinutes");
+    if (!state.value("version").isDouble() || state.value("version").toDouble() != 1
+        || !state.value("lastOpenedTopic").isString() || !state.value("notesTopic").isString()
+        || !validDate(state.value("chanceStartTime"), false)
+        || !minutes.isDouble() || minutes.toDouble() != minutes.toInt()
+        || minutes.toInt() < ui->btnColorTimeSpanSpinbox->minimum()
+        || minutes.toInt() > ui->btnColorTimeSpanSpinbox->maximum()
+        || !state.value("casualMode").isBool() || !state.value("statusMessage").isString()
+        || !state.value("taskIsTriggered").isBool() || !state.value("taskHasStarted").isBool()
+        || !state.value("progressIsBeingTracked").isBool() || !state.value("activeTopic").isString()
+        || !state.value("buttons").isObject() || !state.value("order").isArray()
+        || (state.value("taskHasStarted").toBool() && !state.value("taskIsTriggered").toBool()))
+        return false;
+
+    const QJsonObject buttons = state.value("buttons").toObject();
+    for (auto it = buttons.constBegin(); it != buttons.constEnd(); ++it)
+    {
+        if (!it.value().isObject())
+            return false;
+        const QJsonObject button = it.value().toObject();
+        if (!validDate(button.value("lastClicked"), true) || !validDate(button.value("lastDone"), true))
+            return false;
+    }
+    QSet<QString> ordered;
+    for (const QJsonValue &item : state.value("order").toArray())
+    {
+        if (!item.isString() || item.toString().isEmpty() || ordered.contains(item.toString())
+            || !buttons.contains(item.toString()))
+            return false;
+        ordered.insert(item.toString());
+    }
+    if (ordered.size() != buttons.size())
+        return false;
+    const QString active = state.value("activeTopic").toString();
+    if (state.value("progressIsBeingTracked").toBool())
+    {
+        QPushButton *button = findChild<QPushButton *>(active);
+        if (active.isEmpty() || !button || !button->property("trackedColorButton").toBool()
+            || !buttons.contains(active) || buttons.value(active).toObject().value("lastClicked").isNull())
+            return false;
+    }
+    else if (!active.isEmpty())
+        return false;
+
+    const QString notesTopic = state.value("notesTopic").toString();
+    if (!notesTopic.isEmpty())
+    {
+        QPushButton *button = findChild<QPushButton *>(notesTopic);
+        if (!button || !button->property("trackedColorButton").toBool())
+            return false;
+    }
+    return true;
+}
+
+bool MainWindow::applyAppState(const QJsonObject &state)
+{
+    QSettings settings;
+    settings.setValue("lastOpenedTopic", state.value("lastOpenedTopic").toString());
+    settings.setValue("selectedNotesTopic", state.value("notesTopic").toString());
+    settings.setValue("chance/startTime", QDateTime::fromString(state.value("chanceStartTime").toString(), Qt::ISODateWithMs));
+    settings.setValue("buttonColor/timeSpanMinutes", state.value("colorTimeSpanMinutes").toInt());
+    settings.setValue("casualMode", state.value("casualMode").toBool());
+    settings.setValue("statusBar/message", state.value("statusMessage").toString());
+    settings.setValue("taskIsTriggered", state.value("taskIsTriggered").toBool());
+    settings.setValue("taskHasStarted", state.value("taskHasStarted").toBool());
+    settings.setValue("studyButtons/progressIsBeingTracked", state.value("progressIsBeingTracked").toBool());
+    QStringList order;
+    for (const QJsonValue &value : state.value("order").toArray())
+        order.append(value.toString());
+    settings.setValue("studyButtons/order", order);
+    const QString active = state.value("activeTopic").toString();
+    if (active.isEmpty())
+        settings.remove("studyButtons/activeStudyButtonName");
+    else
+        settings.setValue("studyButtons/activeStudyButtonName", active);
+
+    const QJsonObject buttons = state.value("buttons").toObject();
+    for (QPushButton *btn : findChildren<QPushButton *>())
+    {
+        if (!btn->property("trackedColorButton").toBool())
+            continue;
+        const QJsonObject button = buttons.value(btn->objectName()).toObject();
+        const QString prefix = QString("studyButtons/%1/").arg(btn->objectName());
+        for (const QString &field : {QStringLiteral("lastClicked"), QStringLiteral("lastDone")})
+        {
+            const QJsonValue value = button.value(field);
+            if (value.isString())
+                settings.setValue(prefix + field, QDateTime::fromString(value.toString(), Qt::ISODateWithMs));
+            else
+                settings.remove(prefix + field);
+        }
+    }
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return false;
+
+    const QSignalBlocker colorBlocker(ui->btnColorTimeSpanSpinbox);
+    const QSignalBlocker casualBlocker(ui->casualModeCb);
+    readSettings();
+    restoreStudyButtonSettings();
+    const QString notesTopic = state.value("notesTopic").toString();
+    if (notesTopic.isEmpty())
+    {
+        currentNotesTopic.clear();
+        QSettings().setValue("selectedNotesTopic", QString());
+        const QSignalBlocker notesBlocker(ui->topicNotesEdit);
+        ui->topicNotesEdit->clear();
+        ui->topicNotesEdit->setEnabled(false);
+        ui->topicNotesLbl->setText("No topic selected");
+    }
+    else
+        loadTopicNotes(notesTopic);
+    updateIncompleteTopicsList();
+    return true;
+}
+
+void MainWindow::setCloudSyncBusy(bool busy)
+{
+    saveAllToCloudButton->setEnabled(!busy);
+    loadAllFromCloudButton->setEnabled(!busy);
+    topicDetailsTable->setEnabled(!busy);
+}
+
+void MainWindow::syncTopicsWithSupabase(bool save)
+{
+    if (!applyPendingTopicEdits())
+        return;
     if (ui->devModeCheckBox->isChecked())
     {
         QMessageBox::warning(this, "Cloud sync", "Disable dev mode before saving or loading topics.");
@@ -2034,23 +2304,21 @@ void MainWindow::syncTopicsWithSupabase(bool save, bool details)
         return;
     }
 
-    if (details && save && !topicDetailsLoaded)
-    {
-        QMessageBox::warning(this, "Topic details", "Load topic details for this account before saving.");
-        return;
-    }
-    const QJsonObject snapshot = details && save ? topicDetailsFromTable()
-                                                : details ? QJsonObject() : topicSnapshot();
-    if (details && save && snapshot.isEmpty())
+    const QJsonObject snapshot = cloudSnapshot();
+    if (snapshot.value("details").toObject().isEmpty()
+        || !isValidTopicDetails(snapshot.value("details").toObject()))
     {
         QMessageBox::warning(this, "Topic details", "Each topic needs a unique, non-empty name.");
         return;
     }
-    const QString warning = details
-        ? (save ? "Replace the cloud topic names and priorities with these edits?"
-                : "Discard topic detail edits and load names and priorities from the cloud?")
-        : (save ? "Replace the saved cloud snapshot with the current notes and incomplete statuses?"
-                : "Replace local notes and incomplete statuses with the saved cloud snapshot?");
+    if (save && !isValidAppState(snapshot.value("app_state").toObject()))
+    {
+        QMessageBox::warning(this, "Cloud sync", "The current app state is invalid and cannot be saved.");
+        return;
+    }
+    const QString warning = save
+        ? "Replace the cloud data with the current topics, notes and app state?"
+        : "Replace the current topics, notes and app state with the saved cloud data?";
     if (QMessageBox::question(this, "Cloud sync", warning,
                               QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
         != QMessageBox::Yes)
@@ -2076,7 +2344,6 @@ void MainWindow::syncTopicsWithSupabase(bool save, bool details)
         return;
     }
 
-    if (!details)
     {
         QSettings settings;
         settings.sync();
@@ -2086,11 +2353,7 @@ void MainWindow::syncTopicsWithSupabase(bool save, bool details)
             return;
         }
     }
-    ui->saveTopicsToCloudBtn->setEnabled(false);
-    ui->loadTopicsFromCloudBtn->setEnabled(false);
-    saveTopicDetailsButton->setEnabled(false);
-    loadTopicDetailsButton->setEnabled(false);
-    topicDetailsTable->setEnabled(false);
+    setCloudSyncBusy(true);
     QUrl url = baseUrl;
     url.setPath("/auth/v1/token");
     QUrlQuery query;
@@ -2103,7 +2366,7 @@ void MainWindow::syncTopicsWithSupabase(bool save, bool details)
     request.setTransferTimeout(30000);
     const QJsonObject credentials{{"email", email}, {"password", password}};
     QNetworkReply *reply = networkManager->post(request, QJsonDocument(credentials).toJson());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, baseUrl, apiKey, details]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, baseUrl, apiKey]() {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         const QString error = reply->errorString();
@@ -2115,46 +2378,22 @@ void MainWindow::syncTopicsWithSupabase(bool save, bool details)
         const QString userId = auth.value("user").toObject().value("id").toString();
         if (!succeeded || token.isEmpty() || userId.isEmpty())
         {
-            ui->saveTopicsToCloudBtn->setEnabled(true);
-            ui->loadTopicsFromCloudBtn->setEnabled(true);
-            saveTopicDetailsButton->setEnabled(true);
-            loadTopicDetailsButton->setEnabled(true);
-            topicDetailsTable->setEnabled(true);
+            setCloudSyncBusy(false);
             QMessageBox::warning(this, "Supabase sign in",
                                  succeeded ? "The sign-in response was invalid."
                                            : QString("Sign in failed (HTTP %1): %2").arg(status).arg(error));
             return;
         }
-        if (details && save && userId != topicDetailsUserId)
-        {
-            ui->saveTopicsToCloudBtn->setEnabled(true);
-            ui->loadTopicsFromCloudBtn->setEnabled(true);
-            saveTopicDetailsButton->setEnabled(true);
-            loadTopicDetailsButton->setEnabled(true);
-            topicDetailsTable->setEnabled(true);
-            QMessageBox::warning(this, "Topic details", "Load topic details for this account before saving.");
-            return;
-        }
-        finishTopicSync(save, token, userId, snapshot, baseUrl, apiKey, details);
+        finishTopicSync(save, token, userId, snapshot, baseUrl, apiKey);
     });
 }
 
 void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QString &userId,
                                  const QJsonObject &snapshot, const QUrl &baseUrl,
-                                 const QByteArray &apiKey, bool details)
+                                 const QByteArray &apiKey)
 {
     QUrl url(baseUrl);
-    url.setPath(details ? "/rest/v1/mywindowsapp_topic_details"
-                        : "/rest/v1/mywindowsapp_topic_snapshots");
-    QUrlQuery query;
-    if (save)
-        query.addQueryItem("on_conflict", "user_id");
-    else
-    {
-        query.addQueryItem("select", "topics");
-        query.addQueryItem("user_id", "eq." + userId);
-    }
-    url.setQuery(query);
+    url.setPath("/rest/v1/rpc/mywindowsapp_load_snapshot");
 
     QNetworkRequest request(url);
     request.setRawHeader("apikey", apiKey);
@@ -2163,24 +2402,8 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(30000);
 
-    QNetworkReply *reply;
-    if (save)
-    {
-        request.setRawHeader("Prefer", "resolution=merge-duplicates,return=minimal");
-        const QJsonObject row{{"user_id", userId}, {"topics", snapshot}};
-        reply = networkManager->post(request, QJsonDocument(row).toJson());
-    }
-    else
-    {
-        reply = networkManager->get(request);
-    }
-
-    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, details, userId]() {
-        ui->saveTopicsToCloudBtn->setEnabled(true);
-        ui->loadTopicsFromCloudBtn->setEnabled(true);
-        saveTopicDetailsButton->setEnabled(true);
-        loadTopicDetailsButton->setEnabled(true);
-        topicDetailsTable->setEnabled(true);
+    QNetworkReply *reply = networkManager->post(request, QByteArray("{}"));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, userId, accessToken, baseUrl, apiKey]() {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         const QString error = reply->errorString();
@@ -2188,91 +2411,132 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
         reply->deleteLater();
         if (!succeeded)
         {
+            setCloudSyncBusy(false);
+            const QString hint = status == 400 || status == 404
+                ? "\nRun supabase-full-sync.sql if you have not already done so." : QString();
             QMessageBox::warning(this, "Cloud sync",
-                                 QString("Cloud %1 failed (HTTP %2): %3")
-                                     .arg(save ? "save" : "load").arg(status).arg(error));
+                                 QString("Cloud load failed (HTTP %1): %2%3").arg(status).arg(error).arg(hint));
             return;
         }
-        if (save)
-        {
-            if (details)
-            {
-                loadedTopicDetails = snapshot;
-                applyTopicDetails(snapshot);
-                QMessageBox::information(this, "Topic details", "Topic names and priorities saved.");
-                return;
-            }
-            QMessageBox::information(this, "Cloud sync",
-                                     "Topic snapshot saved. Changes made during the request were not included.");
-            return;
-        }
-        if (ui->devModeCheckBox->isChecked() || (!details && topicSnapshot() != snapshot))
-        {
-            QMessageBox::warning(this, "Cloud sync",
-                                 "Local topics changed during the request. Nothing was loaded; try again.");
-            return;
-        }
-
         QJsonParseError parseError;
         const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
-        if (parseError.error != QJsonParseError::NoError || !document.isArray())
+        if (parseError.error != QJsonParseError::NoError || !document.isObject())
         {
+            setCloudSyncBusy(false);
             QMessageBox::warning(this, "Cloud sync", "The cloud response was invalid. Nothing was loaded.");
             return;
         }
-        const QJsonArray rows = document.array();
-        if (rows.isEmpty())
+        const QJsonObject cloud = document.object();
+        if (!cloud.contains("topics") || !cloud.contains("app_state") || !cloud.contains("details"))
         {
-            if (details)
-            {
-                loadedTopicDetails = {};
-                topicDetailsLoaded = true;
-                topicDetailsUserId = userId;
-                applyTopicDetails({});
-                QMessageBox::information(this, "Topic details",
-                                         "No saved topic details exist. Edit the defaults and save them.");
-                return;
-            }
-            QMessageBox::information(this, "Cloud sync", "No cloud snapshot exists for this account.");
+            setCloudSyncBusy(false);
+            QMessageBox::warning(this, "Cloud sync", "The cloud response was invalid. Nothing was loaded.");
             return;
         }
-        if (rows.size() != 1 || !rows.first().isObject()
-            || !rows.first().toObject().value("topics").isObject())
+        const QJsonValue topicsValue = cloud.value("topics");
+        const QJsonValue stateValue = cloud.value("app_state");
+        const QJsonValue detailsValue = cloud.value("details");
+        const bool hasTopics = !topicsValue.isNull();
+        const bool hasState = !stateValue.isNull();
+        const bool hasDetails = !detailsValue.isNull();
+        if ((hasTopics && !topicsValue.isObject())
+            || (hasState && (!hasTopics || !stateValue.isObject() || !isValidAppState(stateValue.toObject())))
+            || (hasDetails && (!detailsValue.isObject() || !isValidTopicDetails(detailsValue.toObject()))))
         {
-            QMessageBox::warning(this, "Cloud sync", "The cloud snapshot was invalid. Nothing was loaded.");
+            setCloudSyncBusy(false);
+            QMessageBox::warning(this, "Cloud sync", "The cloud snapshot is invalid or unsupported. Nothing was changed.");
             return;
         }
-        const QJsonObject topics = rows.first().toObject().value("topics").toObject();
-        if (details)
-        {
-            for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
-            {
-                const QJsonObject detail = it.value().toObject();
-                const QJsonValue name = detail.value("name");
-                const QJsonValue priority = detail.value("priority");
-                if (!it.value().isObject() || !name.isString() || name.toString().trimmed().isEmpty()
-                    || !priority.isDouble() || priority.toDouble() != priority.toInt()
-                    || priority.toInt() < 1 || priority.toInt() > 99)
-                {
-                    QMessageBox::warning(this, "Topic details", "The cloud topic details are invalid. Nothing was loaded.");
-                    return;
-                }
-            }
-            loadedTopicDetails = topics;
-            topicDetailsLoaded = true;
-            topicDetailsUserId = userId;
-            applyTopicDetails(topics);
-            QMessageBox::information(this, "Topic details", "Topic names and priorities loaded.");
-            return;
-        }
+        const QJsonObject topics = topicsValue.toObject();
         for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
         {
             if (!it.value().isObject() || !it.value().toObject().value("notes").isString()
                 || !it.value().toObject().value("incomplete").isBool())
             {
-                QMessageBox::warning(this, "Cloud sync", "The cloud snapshot was invalid. Nothing was loaded.");
+                setCloudSyncBusy(false);
+                QMessageBox::warning(this, "Cloud sync", "The cloud snapshot is invalid. Nothing was changed.");
                 return;
             }
+        }
+        if (save)
+        {
+            if (ui->devModeCheckBox->isChecked())
+            {
+                setCloudSyncBusy(false);
+                QMessageBox::warning(this, "Cloud sync", "Disable dev mode before saving.");
+                return;
+            }
+            if (topicDetailsLoaded && topicDetailsUserId != userId)
+            {
+                setCloudSyncBusy(false);
+                QMessageBox::warning(this, "Cloud sync", "Topic details belong to a different account. Load with this account before saving.");
+                return;
+            }
+            if (hasDetails && !topicDetailsLoaded
+                && QMessageBox::question(this, "Cloud sync",
+                    "This account has saved topic details that have not been loaded in this session. "
+                    "Saving will replace them with the topics currently displayed. Continue?",
+                    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            {
+                setCloudSyncBusy(false);
+                return;
+            }
+            QJsonObject toSave = snapshot;
+            QJsonObject details;
+            const QJsonObject currentDetails = snapshot.value("details").toObject();
+            for (auto it = currentDetails.constBegin(); it != currentDetails.constEnd(); ++it)
+            {
+                QPushButton *button = findChild<QPushButton *>(it.key());
+                if (button && button->property("trackedColorButton").toBool())
+                    details.insert(it.key(), it.value());
+            }
+            const QJsonObject remoteDetails = detailsValue.toObject();
+            for (auto it = remoteDetails.constBegin(); it != remoteDetails.constEnd(); ++it)
+                if (!details.contains(it.key()))
+                    details.insert(it.key(), it.value());
+            toSave.insert("details", details);
+
+            QJsonObject currentTopics = snapshot.value("topics").toObject();
+            for (auto it = topics.constBegin(); it != topics.constEnd(); ++it)
+                if (!currentTopics.contains(it.key()))
+                    currentTopics.insert(it.key(), it.value());
+            toSave.insert("topics", currentTopics);
+
+            if (hasState)
+            {
+                QJsonObject currentState = snapshot.value("app_state").toObject();
+                QJsonObject currentButtons = currentState.value("buttons").toObject();
+                const QJsonObject remoteState = stateValue.toObject();
+                const QJsonObject remoteButtons = remoteState.value("buttons").toObject();
+                QJsonArray order = currentState.value("order").toArray();
+                for (const QJsonValue &item : remoteState.value("order").toArray())
+                {
+                    const QString name = item.toString();
+                    if (!currentButtons.contains(name))
+                    {
+                        currentButtons.insert(name, remoteButtons.value(name));
+                        order.append(name);
+                    }
+                }
+                currentState.insert("buttons", currentButtons);
+                currentState.insert("order", order);
+                toSave.insert("app_state", currentState);
+            }
+            saveCloudSnapshot(accessToken, userId, toSave, baseUrl, apiKey);
+            return;
+        }
+        if (ui->devModeCheckBox->isChecked() || cloudSnapshot() != snapshot)
+        {
+            setCloudSyncBusy(false);
+            QMessageBox::warning(this, "Cloud sync",
+                                 "Local data changed or dev mode was enabled during the request. Nothing was loaded; try again.");
+            return;
+        }
+        if (!hasTopics && !hasDetails)
+        {
+            setCloudSyncBusy(false);
+            QMessageBox::information(this, "Cloud sync", "No cloud data exists for this account.");
+            return;
         }
 
         QSettings settings;
@@ -2294,12 +2558,69 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
         }
         settings.setValue("incompleteTopics", incomplete);
         settings.sync();
-        if (!currentNotesTopic.isEmpty())
-            loadTopicNotes(currentNotesTopic);
-        updateIncompleteTopicsList();
         if (settings.status() != QSettings::NoError)
+        {
+            setCloudSyncBusy(false);
             QMessageBox::warning(this, "Cloud sync", "Topics were loaded, but could not be saved to local settings.");
+            return;
+        }
+        loadedTopicDetails = detailsValue.toObject();
+        topicDetailsLoaded = true;
+        topicDetailsUserId = userId;
+        applyTopicDetails(loadedTopicDetails);
+        if (hasState && !applyAppState(stateValue.toObject()))
+        {
+            setCloudSyncBusy(false);
+            QMessageBox::warning(this, "Cloud sync", "Notes were loaded, but app state could not be saved to local settings.");
+            return;
+        }
+        setCloudSyncBusy(false);
+        if (!hasState)
+        {
+            if (!currentNotesTopic.isEmpty())
+                loadTopicNotes(currentNotesTopic);
+            updateIncompleteTopicsList();
+            QMessageBox::information(this, "Cloud sync",
+                                     "Available cloud data loaded. This account has no saved app state; the current local state was kept.");
+        }
+        else if (!hasDetails)
+            QMessageBox::information(this, "Cloud sync", "Cloud data loaded. No topic details were saved, so built-in defaults are shown.");
         else
-            QMessageBox::information(this, "Cloud sync", "Topic snapshot loaded.");
+            QMessageBox::information(this, "Cloud sync", "All cloud data loaded.");
+    });
+}
+
+void MainWindow::saveCloudSnapshot(const QString &accessToken, const QString &userId,
+                                   const QJsonObject &snapshot, const QUrl &baseUrl,
+                                   const QByteArray &apiKey)
+{
+    QUrl url(baseUrl);
+    url.setPath("/rest/v1/rpc/mywindowsapp_save_snapshot");
+    QNetworkRequest request(url);
+    request.setRawHeader("apikey", apiKey);
+    request.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(30000);
+    const QJsonObject args{{"p_topics", snapshot.value("topics")},
+                           {"p_app_state", snapshot.value("app_state")},
+                           {"p_details", snapshot.value("details")}};
+    QNetworkReply *reply = networkManager->post(request, QJsonDocument(args).toJson());
+    connect(reply, &QNetworkReply::finished, this, [this, reply, snapshot, userId]() {
+        setCloudSyncBusy(false);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString error = reply->errorString();
+        const bool succeeded = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+        reply->deleteLater();
+        if (!succeeded)
+        {
+            QMessageBox::warning(this, "Cloud sync",
+                                 QString("Cloud save failed (HTTP %1): %2").arg(status).arg(error));
+            return;
+        }
+        loadedTopicDetails = snapshot.value("details").toObject();
+        topicDetailsLoaded = true;
+        topicDetailsUserId = userId;
+        QMessageBox::information(this, "Cloud sync", "All data saved. Changes made during the request were not included.");
     });
 }
