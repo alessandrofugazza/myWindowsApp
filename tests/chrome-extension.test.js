@@ -22,8 +22,8 @@ function fixture() {
       }
     },
     windows: {
-      async create({ url }) {
-        const window = { id: nextWindow++, incognito: false, tabs: [] };
+      async create({ url, state }) {
+        const window = { id: nextWindow++, incognito: false, state, tabs: [] };
         windows.set(window.id, window);
         window.tabs.push({ id: nextTab++, url, title: url, active: true, pinned: false, groupId: -1 });
         return clone(window);
@@ -37,7 +37,10 @@ function fixture() {
         const window = Array.from(windows.values()).find(item => item.focused);
         return window ? clone(window) : undefined;
       },
-      async update(id) { return clone(windows.get(id)); },
+      async update(id, properties) {
+        Object.assign(windows.get(id), properties);
+        return clone(windows.get(id));
+      },
       async remove(id) { windows.delete(id); }
     },
     tabs: {
@@ -123,9 +126,13 @@ test("restores pinned, active and grouped tabs in order", async () => {
     groups: [{ title: "Study", color: "green", collapsed: true }]
   };
   await f.command({ action: "open", topic: "C++", snapshot });
+  const [opened] = f.windows.values();
+  assert.equal(opened.state, "maximized");
+  opened.state = "normal";
   const restored = await f.command({ action: "capture", topic: "C++" });
   assert.equal(JSON.stringify(restored.snapshot), JSON.stringify(snapshot));
   await f.command({ action: "open", topic: "C++", snapshot });
+  assert.equal(opened.state, "maximized");
   assert.equal(f.windows.size, 1);
 });
 

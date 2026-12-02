@@ -93,12 +93,12 @@ async function command(data) {
     case "open": {
       const existing = await findWindow(data.topic);
       if (existing) {
-        await chrome.windows.update(existing.id, { focused: true });
+        await chrome.windows.update(existing.id, { focused: true, state: "maximized" });
         return {};
       }
       const snapshot = data.snapshot;
       const firstUrl = snapshot.tabs.length ? snapshot.tabs[0].url : "chrome://newtab/";
-      const window = await chrome.windows.create({ url: firstUrl, focused: true });
+      const window = await chrome.windows.create({ url: firstUrl, focused: true, state: "maximized" });
       if (!window || !window.id) throw new Error("Chrome did not create a window.");
       const populated = await chrome.windows.get(window.id, { populate: true });
       const created = [populated.tabs[0]];
