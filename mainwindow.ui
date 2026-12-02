@@ -220,14 +220,33 @@
                 </property>
                 <layout class="QVBoxLayout" name="studyActionsLayout">
                  <item>
-                  <layout class="QHBoxLayout" name="studyButtonsLayout">
+                  <layout class="QHBoxLayout" name="studyButtonsLayout" stretch="3,1,1,1,1">
                    <item>
                     <widget class="QPushButton" name="studyIsDoneBtn">
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>56</height>
+                      </size>
+                     </property>
+                     <property name="font">
+                      <font>
+                       <pointsize>16</pointsize>
+                       <bold>true</bold>
+                      </font>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="styleSheet">
+                      <string notr="true">QPushButton { background-color: #2e7d32; color: white; border: 2px solid #1b5e20; border-radius: 6px; } QPushButton:hover { background-color: #388e3c; } QPushButton:pressed { background-color: #1b5e20; } QPushButton:disabled { background-color: #555; color: #999; border-color: #444; }</string>
+                     </property>
                      <property name="text">
                       <string>Study done</string>
                      </property>
                     </widget>
                    </item>
+
                    <item>
                     <widget class="QPushButton" name="reopenLastTopicBtn">
                      <property name="text">

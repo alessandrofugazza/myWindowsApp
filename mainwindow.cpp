@@ -462,9 +462,11 @@ MainWindow::MainWindow(QWidget *parent)
     QTimer *taskTimer = new QTimer(this);
     connect(taskTimer, &QTimer::timeout, this, [this]()
             {
+                ui->studyIsDoneBtn->setEnabled(getSelectedStudyButton() != nullptr);
                 checkTaskWithChance();
             });
     taskTimer->start(1000);
+    ui->studyIsDoneBtn->setEnabled(false);
     QTimer::singleShot(0, this, [this]() { syncTopicsWithSupabase(false, true); });
 }
 
