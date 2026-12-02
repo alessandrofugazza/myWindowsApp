@@ -1682,10 +1682,12 @@ bool MainWindow::openChromeTopic(QPushButton *button)
     {
         QList<ChromeWindow> windows;
         EnumWindows(collectChromeWindows, reinterpret_cast<LPARAM>(&windows));
+        std::stable_sort(windows.begin(), windows.end(), [](const ChromeWindow &a, const ChromeWindow &b) {
+            return QString::localeAwareCompare(a.title, b.title) < 0;
+        });
         QStringList choices{"Start with a new empty window"};
         for (const ChromeWindow &window : std::as_const(windows))
-            choices.append(QString("%1 (window %2)").arg(window.title)
-                           .arg(reinterpret_cast<quintptr>(window.handle), 0, 16));
+            choices.append(window.title);
         bool ok = false;
         const QString choice = QInputDialog::getItem(this, "Import Chrome window",
             "Choose a named Chrome window to import for " + button->property("displayName").toString()
