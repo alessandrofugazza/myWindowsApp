@@ -16,10 +16,12 @@
    Do not use a secret or service-role key. The app reads this file when you press
    a cloud button. Environment variables with the same names take precedence;
    remove any old Qt Creator run-environment settings if you want to use the file.
-4. Open **Sections > Topic details**, select **Load topic details** and sign in.
+4. Open **Options > Edit Options**, select **Load topic details** and sign in.
    If no details exist, the built-in defaults are shown. Edit names and priorities
    (1–99), then select **Save topic details** and sign in again. Saving applies
-   the edits to the study view. Load again after restarting or on another device;
+   the edits to the study view. The name and priority filters also narrow the
+   priority summary; they do not exclude hidden topics from saving. Load again
+   after restarting or on another device;
    edited names and priorities are held only in memory until saved and are never
    stored in local settings. Load before saving to avoid accidentally replacing
    an existing cloud copy. The last successful save replaces that account's copy.

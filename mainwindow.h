@@ -14,6 +14,9 @@
 #include <QJsonObject>
 
 class QNetworkAccessManager;
+class QComboBox;
+class QLineEdit;
+class QPlainTextEdit;
 class QTableWidget;
 class QUrl;
 
@@ -143,6 +146,7 @@ private:
     QJsonObject topicSnapshot() const;
     void setupTopicDetailsView();
     void refreshTopicDetailsTable();
+    void updateTopicDetailsFilter();
     QJsonObject topicDetailsFromTable() const;
     void applyTopicDetails(const QJsonObject &details);
     void syncTopicsWithSupabase(bool save, bool details = false);
@@ -152,6 +156,9 @@ private:
 
     QNetworkAccessManager *networkManager = nullptr;
     QTableWidget *topicDetailsTable = nullptr;
+    QLineEdit *topicNameFilter = nullptr;
+    QComboBox *topicPriorityFilter = nullptr;
+    QPlainTextEdit *topicPrioritySummary = nullptr;
     QPushButton *saveTopicDetailsButton = nullptr;
     QPushButton *loadTopicDetailsButton = nullptr;
     QJsonObject loadedTopicDetails;

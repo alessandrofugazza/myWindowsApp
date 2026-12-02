@@ -43,7 +43,10 @@
 #include <QNetworkRequest>
 #include <QUrlQuery>
 #include <QHeaderView>
+#include <QComboBox>
+#include <QGroupBox>
 #include <QSpinBox>
+#include <QStyledItemDelegate>
 #include <QTableWidget>
 
 #include <QPlainTextEdit>
@@ -58,6 +61,20 @@
 
 namespace {
 constexpr int kTaskIntervalMinutes = 25;
+
+class PriorityDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &,
+                          const QModelIndex &) const override
+    {
+        auto *editor = new QSpinBox(parent);
+        editor->setRange(1, 99);
+        return editor;
+    }
+};
 
 class IncompleteIndicator : public QWidget
 {
@@ -1857,32 +1874,67 @@ void MainWindow::restoreIncompleteTopics()
 
 void MainWindow::setupTopicDetailsView()
 {
-    auto *view = new QWidget(ui->viewsStack);
-    auto *layout = new QVBoxLayout(view);
-    layout->addWidget(new QLabel("Edit topic names and priorities, then save them to the cloud. "
-                                 "Load from the cloud first each time the app starts.", view));
-    topicDetailsTable = new QTableWidget(view);
+    auto *optionsLayout = new QVBoxLayout(ui->optionsView);
+    ui->optionsViewContainer->setMaximumHeight(80);
+    optionsLayout->addWidget(ui->optionsViewContainer);
+
+    auto *group = new QGroupBox("Topic details", ui->optionsView);
+    auto *layout = new QVBoxLayout(group);
+    layout->addWidget(new QLabel("Load from the cloud first. Double-click a name or priority to edit it, "
+                                 "then save to the cloud.", group));
+    auto *filters = new QHBoxLayout;
+    topicNameFilter = new QLineEdit(group);
+    topicNameFilter->setObjectName("topicNameFilter");
+    topicNameFilter->setPlaceholderText("Filter by topic name");
+    topicNameFilter->setMaximumWidth(280);
+    topicPriorityFilter = new QComboBox(group);
+    topicPriorityFilter->setObjectName("topicPriorityFilter");
+    topicPriorityFilter->addItem("All priorities", 0);
+    for (int priority = 1; priority <= 99; ++priority)
+        topicPriorityFilter->addItem(QString("Priority %1").arg(priority), priority);
+    filters->addWidget(topicNameFilter);
+    filters->addWidget(topicPriorityFilter);
+    filters->addStretch();
+    layout->addLayout(filters);
+
+    auto *content = new QHBoxLayout;
+    topicDetailsTable = new QTableWidget(group);
+    topicDetailsTable->setObjectName("topicDetailsTable");
     topicDetailsTable->setColumnCount(2);
     topicDetailsTable->setHorizontalHeaderLabels({"Name", "Priority"});
+    topicDetailsTable->verticalHeader()->hide();
     topicDetailsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    topicDetailsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    layout->addWidget(topicDetailsTable);
+    topicDetailsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
+    topicDetailsTable->horizontalHeader()->setSectionsClickable(false);
+    topicDetailsTable->setColumnWidth(1, 80);
+    topicDetailsTable->setMaximumWidth(440);
+    topicDetailsTable->setItemDelegateForColumn(1, new PriorityDelegate(topicDetailsTable));
+    topicDetailsTable->setSortingEnabled(true);
+    topicDetailsTable->sortItems(1, Qt::AscendingOrder);
+    content->addWidget(topicDetailsTable, 1);
+    auto *summaryGroup = new QGroupBox("Topics by priority", group);
+    auto *summaryLayout = new QVBoxLayout(summaryGroup);
+    topicPrioritySummary = new QPlainTextEdit(summaryGroup);
+    topicPrioritySummary->setObjectName("topicPrioritySummary");
+    topicPrioritySummary->setReadOnly(true);
+    summaryLayout->addWidget(topicPrioritySummary);
+    content->addWidget(summaryGroup, 1);
+    layout->addLayout(content, 1);
     auto *buttons = new QHBoxLayout;
-    loadTopicDetailsButton = new QPushButton("Load topic details", view);
-    saveTopicDetailsButton = new QPushButton("Save topic details", view);
+    loadTopicDetailsButton = new QPushButton("Load topic details", group);
+    saveTopicDetailsButton = new QPushButton("Save topic details", group);
     buttons->addWidget(loadTopicDetailsButton);
     buttons->addWidget(saveTopicDetailsButton);
     buttons->addStretch();
     layout->addLayout(buttons);
-    ui->viewsStack->addWidget(view);
-    auto *action = ui->menuSections->addAction("Topic details");
-    connect(action, &QAction::triggered, this, [this, view]() {
-        ui->viewsStack->setCurrentWidget(view);
-    });
+    optionsLayout->addWidget(group, 1);
     connect(loadTopicDetailsButton, &QPushButton::clicked, this,
             [this]() { syncTopicsWithSupabase(false, true); });
     connect(saveTopicDetailsButton, &QPushButton::clicked, this,
             [this]() { syncTopicsWithSupabase(true, true); });
+    connect(topicNameFilter, &QLineEdit::textChanged, this, &MainWindow::updateTopicDetailsFilter);
+    connect(topicPriorityFilter, &QComboBox::currentIndexChanged, this, &MainWindow::updateTopicDetailsFilter);
+    connect(topicDetailsTable, &QTableWidget::itemChanged, this, &MainWindow::updateTopicDetailsFilter);
     refreshTopicDetailsTable();
 }
 
@@ -1892,9 +1944,9 @@ void MainWindow::refreshTopicDetailsTable()
     for (QPushButton *btn : findChildren<QPushButton *>())
         if (btn->property("trackedColorButton").toBool())
             buttons.append(btn);
-    std::sort(buttons.begin(), buttons.end(), [](QPushButton *a, QPushButton *b) {
-        return a->property("originalIndex").toInt() < b->property("originalIndex").toInt();
-    });
+    QSignalBlocker blocker(topicDetailsTable);
+    topicDetailsTable->setSortingEnabled(false);
+    topicDetailsTable->clearContents();
     topicDetailsTable->setRowCount(buttons.size());
     for (int row = 0; row < buttons.size(); ++row)
     {
@@ -1902,11 +1954,39 @@ void MainWindow::refreshTopicDetailsTable()
         auto *name = new QTableWidgetItem(btn->property("displayName").toString());
         name->setData(Qt::UserRole, btn->objectName());
         topicDetailsTable->setItem(row, 0, name);
-        auto *priority = new QSpinBox(topicDetailsTable);
-        priority->setRange(1, 99);
-        priority->setValue(btn->property("priority").toInt());
-        topicDetailsTable->setCellWidget(row, 1, priority);
+        auto *priority = new QTableWidgetItem;
+        priority->setData(Qt::EditRole, btn->property("priority").toInt());
+        topicDetailsTable->setItem(row, 1, priority);
     }
+    topicDetailsTable->setSortingEnabled(true);
+    topicDetailsTable->sortItems(1, Qt::AscendingOrder);
+    updateTopicDetailsFilter();
+}
+
+void MainWindow::updateTopicDetailsFilter()
+{
+    const QString nameFilter = topicNameFilter->text().trimmed();
+    const int priorityFilter = topicPriorityFilter->currentData().toInt();
+    QMap<int, QStringList> groups;
+    for (int row = 0; row < topicDetailsTable->rowCount(); ++row)
+    {
+        const QTableWidgetItem *name = topicDetailsTable->item(row, 0);
+        const QTableWidgetItem *priority = topicDetailsTable->item(row, 1);
+        const bool matches = name && priority
+            && name->text().contains(nameFilter, Qt::CaseInsensitive)
+            && (!priorityFilter || priority->data(Qt::EditRole).toInt() == priorityFilter);
+        topicDetailsTable->setRowHidden(row, !matches);
+        if (matches)
+            groups[priority->data(Qt::EditRole).toInt()].append(name->text());
+    }
+    QStringList summary;
+    for (auto it = groups.begin(); it != groups.end(); ++it)
+    {
+        it.value().sort(Qt::CaseInsensitive);
+        summary.append(QString("Priority %1 (%2)\n%3")
+                           .arg(it.key()).arg(it.value().size()).arg(it.value().join(", ")));
+    }
+    topicPrioritySummary->setPlainText(summary.isEmpty() ? "No matching topics." : summary.join("\n\n"));
 }
 
 QJsonObject MainWindow::topicDetailsFromTable() const
@@ -1916,7 +1996,7 @@ QJsonObject MainWindow::topicDetailsFromTable() const
     for (int row = 0; row < topicDetailsTable->rowCount(); ++row)
     {
         QTableWidgetItem *item = topicDetailsTable->item(row, 0);
-        auto *priority = qobject_cast<QSpinBox *>(topicDetailsTable->cellWidget(row, 1));
+        QTableWidgetItem *priority = topicDetailsTable->item(row, 1);
         if (!item || !priority)
             return {};
         const QString name = item->text().trimmed();
@@ -1924,7 +2004,7 @@ QJsonObject MainWindow::topicDetailsFromTable() const
             return {};
         names.insert(name.toCaseFolded());
         details.insert(item->data(Qt::UserRole).toString(),
-                       QJsonObject{{"name", name}, {"priority", priority->value()}});
+                       QJsonObject{{"name", name}, {"priority", priority->data(Qt::EditRole).toInt()}});
     }
     return details;
 }
