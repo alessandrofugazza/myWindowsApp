@@ -19,6 +19,8 @@ qt_add_executable(myWindowsApp
     Helpers/supabasecredential.cpp
     Helpers/chromebridge.h
     Helpers/chromebridge.cpp
+    Helpers/imagematch.h
+    Helpers/imagematch.cpp
     Models/studybutton.h
     Data/studybuttonrepository.h
     Data/studybuttonrepository.cpp
@@ -27,6 +29,10 @@ qt_add_executable(myWindowsApp
 
 
 )
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(Helpers/imagematch.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+endif()
 
 target_link_libraries(myWindowsApp
     PRIVATE

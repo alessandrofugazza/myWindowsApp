@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QPointer>
 #include <QVBoxLayout>
 #include <QElapsedTimer>
 #include <QMessageBox>
@@ -17,6 +18,7 @@
 class QNetworkAccessManager;
 class ChromeBridge;
 class QComboBox;
+class QLabel;
 class QLineEdit;
 class QTableWidget;
 class QTextEdit;
@@ -67,7 +69,12 @@ private:
     bool activateWindowByTitle(const QString &target);
     void handleWindowButton(QPushButton *btn, const QString &target);
     bool captureChromeTopic(const QString &topic, bool closeWindow);
-    bool openChromeTopic(QPushButton *button);
+    bool openChromeTopic(QPushButton *button, bool onlyIfSaved = false);
+    bool openKindleTopic(QPushButton *button);
+    void closeKindleBook();
+    void editTopicCover(int row);
+    QPointer<QTimer> kindleTimer;
+    QPointer<QLabel> kindleOverlay;
     bool chromeRequest(const QJsonObject &command, QJsonObject &result,
                        const std::function<bool()> &prepare = {});
     bool isValidChromeSnapshot(const QJsonObject &snapshot) const;

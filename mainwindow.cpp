@@ -3,6 +3,7 @@
 #include "Helpers/buttonhelpers.h"
 #include "Helpers/supabasecredential.h"
 #include "Helpers/chromebridge.h"
+#include "Helpers/imagematch.h"
 #include "Models/studybutton.h"
 #include "Data/studybuttonrepository.h"
 
@@ -56,6 +57,14 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QClipboard>
+#include <QThread>
+#include <QBuffer>
+#include <QFileDialog>
+#include <QImage>
+#include <QDesktopServices>
+#include <QRegularExpression>
+#include <QUrl>
+#include <memory>
 #include <QSignalBlocker>
 #include <QPainter>
 #include <QPaintEvent>
@@ -102,6 +111,142 @@ BOOL CALLBACK collectChromeWindows(HWND handle, LPARAM parameter)
         reinterpret_cast<QList<ChromeWindow> *>(parameter)->append({handle, QString::fromWCharArray(title.data(), copied)});
     return TRUE;
 }
+
+struct ProcessWindowSearch
+{
+    QString exeName;
+    HWND handle = nullptr;
+};
+
+BOOL CALLBACK findProcessWindow(HWND handle, LPARAM parameter)
+{
+    auto *search = reinterpret_cast<ProcessWindowSearch *>(parameter);
+    if (!IsWindowVisible(handle) || GetWindow(handle, GW_OWNER) || IsHungAppWindow(handle))
+        return TRUE;
+    RECT bounds{};
+    if (!GetWindowRect(handle, &bounds) || bounds.right - bounds.left < 300 || bounds.bottom - bounds.top < 300)
+        return TRUE;
+    DWORD processId = 0;
+    GetWindowThreadProcessId(handle, &processId);
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (!process)
+        return TRUE;
+    wchar_t path[32768]{};
+    DWORD length = 32768;
+    const bool match = QueryFullProcessImageNameW(process, 0, path, &length)
+        && QFileInfo(QString::fromWCharArray(path, length)).fileName().compare(search->exeName, Qt::CaseInsensitive) == 0;
+    CloseHandle(process);
+    if (!match)
+        return TRUE;
+    search->handle = handle;
+    return FALSE;
+}
+
+HWND findWindowOfProcess(const QString &exeName)
+{
+    ProcessWindowSearch search{exeName};
+    EnumWindows(findProcessWindow, reinterpret_cast<LPARAM>(&search));
+    return search.handle;
+}
+
+QImage grabWindowImage(HWND handle, QPoint *origin)
+{
+    RECT rect{};
+    if (!GetWindowRect(handle, &rect))
+        return {};
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0)
+        return {};
+    *origin = QPoint(rect.left, rect.top);
+    HDC screen = GetDC(nullptr);
+    HDC memory = CreateCompatibleDC(screen);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    QImage image;
+    if (bitmap && bits)
+    {
+        HGDIOBJ previous = SelectObject(memory, bitmap);
+        if (BitBlt(memory, 0, 0, width, height, screen, rect.left, rect.top, SRCCOPY | CAPTUREBLT))
+            image = QImage(static_cast<const uchar *>(bits), width, height, width * 4,
+                           QImage::Format_RGB32).copy();
+        SelectObject(memory, previous);
+    }
+    if (bitmap)
+        DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(nullptr, screen);
+    return image;
+}
+
+void doubleClickAt(const QPoint &position)
+{
+    SetCursorPos(position.x(), position.y());
+    INPUT click[2]{};
+    click[0].type = INPUT_MOUSE;
+    click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    click[1].type = INPUT_MOUSE;
+    click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    SendInput(2, click, sizeof(INPUT));
+    Sleep(80);
+    SendInput(2, click, sizeof(INPUT));
+}
+
+void forceForeground(HWND handle)
+{
+    if (IsIconic(handle))
+        ShowWindowAsync(handle, SW_RESTORE);
+    const HWND foreground = GetForegroundWindow();
+    if (foreground == handle)
+        return;
+    const DWORD currentThread = GetCurrentThreadId();
+    const DWORD foregroundThread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const bool attached = foregroundThread && foregroundThread != currentThread
+        && AttachThreadInput(currentThread, foregroundThread, TRUE);
+    SetWindowPos(handle, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    BringWindowToTop(handle);
+    SetForegroundWindow(handle);
+    if (attached)
+        AttachThreadInput(currentThread, foregroundThread, FALSE);
+}
+
+class AppDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &,
+                          const QModelIndex &) const override
+    {
+        auto *editor = new QComboBox(parent);
+        editor->setAutoFillBackground(true);
+        editor->addItems({"Chrome", "Kindle"});
+        return editor;
+    }
+
+    void updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &option,
+                              const QModelIndex &) const override
+    {
+        editor->setGeometry(option.rect);
+    }
+
+    void setEditorData(QWidget *editor, const QModelIndex &index) const override
+    {
+        static_cast<QComboBox *>(editor)->setCurrentText(index.data(Qt::EditRole).toString());
+    }
+
+    void setModelData(QWidget *editor, QAbstractItemModel *model, const QModelIndex &index) const override
+    {
+        model->setData(index, static_cast<QComboBox *>(editor)->currentText(), Qt::EditRole);
+    }
+};
 
 QString credentialTarget(const QUrl &baseUrl)
 {
@@ -640,6 +785,9 @@ void MainWindow::finishCurrentStudy()
         return;
     }
 
+    if (selectedButton->property("appTitle").toString() == "Kindle")
+        closeKindleBook();
+
     if (!activeChromeTopic.isEmpty()
         && !captureChromeTopic(activeChromeTopic, true))
         return;
@@ -1175,7 +1323,8 @@ void MainWindow::onReopenLastTopicBtnClicked()
 
     QPushButton *topic = findChild<QPushButton *>(lastOpenedTopic);
     if (topic && topic->property("trackedColorButton").toBool()
-        && topic->property("appTitle").toString() == "Chrome")
+        && (topic->property("appTitle").toString() == "Chrome"
+            || topic->property("appTitle").toString() == "Kindle"))
     {
         handleStudyButtonClicked(topic);
         return;
@@ -1674,11 +1823,13 @@ bool MainWindow::captureChromeTopic(const QString &topic, bool closeWindow)
     return true;
 }
 
-bool MainWindow::openChromeTopic(QPushButton *button)
+bool MainWindow::openChromeTopic(QPushButton *button, bool onlyIfSaved)
 {
     const QString topic = button->objectName();
     QSettings settings;
     const QString key = "topicTabs/" + topic;
+    if (onlyIfSaved && !settings.contains(key))
+        return true;
     QJsonObject result;
     if (!settings.contains(key))
     {
@@ -1750,19 +1901,188 @@ bool MainWindow::openChromeTopic(QPushButton *button)
     return true;
 }
 
+void MainWindow::closeKindleBook()
+{
+    if (kindleTimer)
+    {
+        kindleTimer->stop();
+        kindleTimer->deleteLater();
+    }
+    if (kindleOverlay)
+        kindleOverlay->close();
+    const HWND handle = findWindowOfProcess("Kindle.exe");
+    if (!handle)
+        return;
+    if (IsIconic(handle))
+        ShowWindowAsync(handle, SW_RESTORE);
+    for (int i = 0; i < 10 && GetForegroundWindow() != handle; ++i)
+    {
+        forceForeground(handle);
+        Sleep(50);
+    }
+    if (GetForegroundWindow() != handle)
+        return;
+    INPUT keys[4]{};
+    const WORD sequence[4] = {VK_CONTROL, 'W', 'W', VK_CONTROL};
+    for (int i = 0; i < 4; ++i)
+    {
+        keys[i].type = INPUT_KEYBOARD;
+        keys[i].ki.wVk = sequence[i];
+        keys[i].ki.dwFlags = i >= 2 ? KEYEVENTF_KEYUP : 0;
+    }
+    SendInput(4, keys, sizeof(INPUT));
+}
+
+bool MainWindow::openKindleTopic(QPushButton *btn)
+{
+    const QString encodedCover = btn->property("kindleCover").toString();
+    const QImage cover = QImage::fromData(QByteArray::fromBase64(encodedCover.toLatin1()), "PNG");
+    if (!encodedCover.isEmpty() && cover.isNull())
+    {
+        QMessageBox::warning(this, "Kindle topic",
+            "The saved book cover image is invalid. Set it again in Options > Edit Topics.");
+        return false;
+    }
+
+    if (!findWindowOfProcess("Kindle.exe"))
+    {
+        const QString exe = qEnvironmentVariable("LOCALAPPDATA") + "/Amazon/Kindle/application/Kindle.exe";
+        if (!QFileInfo::exists(exe) || !QProcess::startDetached(exe, {}))
+        {
+            QMessageBox::warning(this, "Kindle topic",
+                "Could not start Kindle for PC. Check that it is installed.");
+            return false;
+        }
+    }
+
+    if (kindleTimer)
+    {
+        kindleTimer->stop();
+        kindleTimer->deleteLater();
+    }
+    if (kindleOverlay)
+        kindleOverlay->close();
+
+    const QString topicName = btn->property("displayName").toString();
+    auto *overlay = new QLabel(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
+                                            | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
+    overlay->setAttribute(Qt::WA_ShowWithoutActivating);
+    overlay->setAttribute(Qt::WA_DeleteOnClose);
+    overlay->setStyleSheet("QLabel { background-color: rgba(20, 20, 20, 235); color: white; "
+                           "border: 2px solid #2e7d32; border-radius: 8px; padding: 14px 28px; "
+                           "font-size: 20px; font-weight: bold; }");
+    overlay->setAlignment(Qt::AlignCenter);
+    kindleOverlay = overlay;
+    // Keep the overlay out of the Kindle screenshot so it can't hide the cover.
+    SetWindowDisplayAffinity(reinterpret_cast<HWND>(overlay->winId()), WDA_EXCLUDEFROMCAPTURE);
+
+    struct SearchState
+    {
+        int attempts = 0;
+        bool matching = false;
+    };
+    auto state = std::make_shared<SearchState>();
+    auto *timer = new QTimer(this);
+    kindleTimer = timer;
+    const QPointer<QTimer> timerGuard(timer);
+    const QPointer<QLabel> overlayGuard(overlay);
+
+    auto finish = [timer, overlayGuard]() {
+        timer->stop();
+        timer->deleteLater();
+        if (overlayGuard)
+            overlayGuard->close();
+    };
+    auto showOverlay = [overlayGuard](const QString &text, HWND kindle) {
+        if (!overlayGuard)
+            return;
+        overlayGuard->setText(text);
+        overlayGuard->adjustSize();
+        RECT rect{};
+        if (kindle && GetWindowRect(kindle, &rect))
+        {
+            const double ratio = overlayGuard->devicePixelRatioF();
+            const int x = rect.left + int(((rect.right - rect.left) - overlayGuard->width() * ratio) / 2);
+            SetWindowPos(reinterpret_cast<HWND>(overlayGuard->winId()), HWND_TOPMOST, x, rect.top + 60, 0, 0,
+                         SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        overlayGuard->show();
+    };
+    showOverlay(QString("Starting Kindle for \"%1\"...").arg(topicName), nullptr);
+
+    connect(timer, &QTimer::timeout, this, [this, state, finish, showOverlay, timerGuard, cover, topicName]() {
+        if (state->matching)
+            return;
+        ++state->attempts;
+        const HWND handle = findWindowOfProcess("Kindle.exe");
+        if (handle)
+        {
+            if (IsIconic(handle))
+                ShowWindowAsync(handle, SW_RESTORE);
+            ShowWindowAsync(handle, SW_MAXIMIZE);
+            forceForeground(handle);
+            if (GetForegroundWindow() == handle && state->attempts >= 3)
+            {
+                if (cover.isNull())
+                {
+                    finish();
+                    return;
+                }
+                showOverlay(QString("Looking for \"%1\" in Kindle...").arg(topicName), handle);
+                QPoint origin;
+                const QImage screenshot = grabWindowImage(handle, &origin);
+                state->matching = true;
+                QThread *worker = QThread::create([this, screenshot, cover, origin, handle, state, finish,
+                                                   timerGuard]() {
+                    const auto match = findImage(screenshot, cover);
+                    QMetaObject::invokeMethod(this, [state, finish, timerGuard, match, origin, handle, cover]() {
+                        state->matching = false;
+                        if (!timerGuard || !match)
+                            return;
+                        if (GetForegroundWindow() == handle)
+                            doubleClickAt(origin + match->topLeft + QPoint(cover.width() / 2, cover.height() / 2));
+                        finish();
+                    }, Qt::QueuedConnection);
+                });
+                connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+                worker->start();
+                return;
+            }
+        }
+        else
+            showOverlay(QString("Waiting for Kindle to start..."), nullptr);
+        if (state->attempts >= 40)
+        {
+            finish();
+            QMessageBox::warning(this, "Kindle topic",
+                QString("Could not find the cover for '%1' in Kindle. Make sure Kindle is showing the "
+                        "Library (not an open book), and set the cover again if Kindle's zoom changed.")
+                    .arg(topicName));
+        }
+    });
+    timer->start(500);
+    return true;
+}
+
 void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 {
     if (chromeBusy || syncBusy)
         return;
-    if (btn->property("appTitle").toString() == "Chrome")
+    const QString app = btn->property("appTitle").toString();
+    QPushButton *previousTopic = getSelectedStudyButton();
+    if (previousTopic && previousTopic != btn && previousTopic->property("appTitle").toString() == "Kindle")
+        closeKindleBook();
+    if (app == "Chrome" || app == "Kindle")
     {
         if (!activeChromeTopic.isEmpty() && activeChromeTopic != btn->objectName()
             && !captureChromeTopic(activeChromeTopic, true))
             return;
-        if (!openChromeTopic(btn))
+        if (!openChromeTopic(btn, app == "Kindle"))
             return;
     }
     else if (!activeChromeTopic.isEmpty() && !captureChromeTopic(activeChromeTopic, true))
+        return;
+    if (app == "Kindle" && !openKindleTopic(btn))
         return;
     loadTopicNotes(btn->objectName());
     if (ui->casualModeCb->isChecked())
@@ -1771,7 +2091,7 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 
         if (!appTitle.isEmpty())
         {
-            if (appTitle == "Chrome")
+            if (appTitle == "Chrome" || appTitle == "Kindle")
                 lastOpenedTopic = btn->objectName();
         }
 
@@ -1837,7 +2157,7 @@ void MainWindow::handleStudyButtonClicked(QPushButton *btn)
 
     if (!appTitle.isEmpty())
     {
-        if (appTitle == "Chrome")
+        if (appTitle == "Chrome" || appTitle == "Kindle")
             lastOpenedTopic = btn->objectName();
     }
     saveStudyButtonOrder();
@@ -2140,15 +2460,19 @@ void MainWindow::setupTopicDetailsView()
     auto *content = new QHBoxLayout;
     topicDetailsTable = new QTableWidget(group);
     topicDetailsTable->setObjectName("topicDetailsTable");
-    topicDetailsTable->setColumnCount(2);
-    topicDetailsTable->setHorizontalHeaderLabels({"Name", "Priority"});
+    topicDetailsTable->setColumnCount(4);
+    topicDetailsTable->setHorizontalHeaderLabels({"Name", "Priority", "App", "Kindle book cover"});
     topicDetailsTable->verticalHeader()->hide();
     topicDetailsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     topicDetailsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
+    topicDetailsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+    topicDetailsTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     topicDetailsTable->horizontalHeader()->setSectionsClickable(false);
     topicDetailsTable->setColumnWidth(1, 80);
-    topicDetailsTable->setMaximumWidth(440);
+    topicDetailsTable->setColumnWidth(2, 90);
+    topicDetailsTable->setMinimumWidth(640);
     topicDetailsTable->setItemDelegateForColumn(1, new PriorityDelegate(topicDetailsTable));
+    topicDetailsTable->setItemDelegateForColumn(2, new AppDelegate(topicDetailsTable));
     topicDetailsTable->setSortingEnabled(true);
     topicDetailsTable->sortItems(1, Qt::AscendingOrder);
     content->addWidget(topicDetailsTable, 1);
@@ -2167,6 +2491,10 @@ void MainWindow::setupTopicDetailsView()
     connect(action, &QAction::triggered, this, [this, view]() {
         ui->viewsStack->setCurrentWidget(view);
     });
+    connect(topicDetailsTable, &QTableWidget::cellDoubleClicked, this, [this](int row, int column) {
+        if (column == 3)
+            editTopicCover(row);
+    });
     connect(topicNameFilter, &QLineEdit::textChanged, this, &MainWindow::updateTopicDetailsFilter);
     connect(topicPriorityFilter, &QComboBox::currentIndexChanged, this, &MainWindow::updateTopicDetailsFilter);
     connect(topicDetailsTable, &QTableWidget::itemChanged, this, &MainWindow::updateTopicDetailsFilter);
@@ -2177,6 +2505,52 @@ void MainWindow::setupTopicDetailsView()
         QTimer::singleShot(0, this, [this]() { applyPendingTopicEdits(); });
     });
     refreshTopicDetailsTable();
+}
+
+void MainWindow::editTopicCover(int row)
+{
+    QTableWidgetItem *item = topicDetailsTable->item(row, 3);
+    if (!item)
+        return;
+    QMessageBox box(this);
+    box.setWindowTitle("Kindle book cover");
+    box.setText("Open Kindle's Library, screenshot just the book's cover (Win+Shift+S), "
+                "then paste it here. The app finds this image on screen and double-clicks it.");
+    QPushButton *paste = box.addButton("Paste from clipboard", QMessageBox::AcceptRole);
+    QPushButton *file = box.addButton("Choose image file...", QMessageBox::AcceptRole);
+    QPushButton *clear = box.addButton("Clear", QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() == clear)
+    {
+        item->setData(Qt::UserRole, QString());
+        return;
+    }
+    QImage image;
+    if (box.clickedButton() == paste)
+        image = QApplication::clipboard()->image();
+    else if (box.clickedButton() == file)
+    {
+        const QString path = QFileDialog::getOpenFileName(this, "Book cover image", {},
+                                                          "Images (*.png *.jpg *.jpeg *.bmp)");
+        if (path.isEmpty())
+            return;
+        image.load(path);
+    }
+    else
+        return;
+    if (image.isNull() || image.width() < 24 || image.height() < 24
+        || image.width() > 1000 || image.height() > 1400)
+    {
+        QMessageBox::warning(this, "Kindle book cover",
+                             "No usable image found. The cover should be an image between 24 px and about 1000 px.");
+        return;
+    }
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.convertToFormat(QImage::Format_RGB32).save(&buffer, "PNG");
+    item->setData(Qt::UserRole, QString::fromLatin1(bytes.toBase64()));
 }
 
 void MainWindow::refreshTopicDetailsTable()
@@ -2198,6 +2572,16 @@ void MainWindow::refreshTopicDetailsTable()
         auto *priority = new QTableWidgetItem;
         priority->setData(Qt::EditRole, btn->property("priority").toInt());
         topicDetailsTable->setItem(row, 1, priority);
+        topicDetailsTable->setItem(row, 2, new QTableWidgetItem(
+            btn->property("appTitle").toString() == "Kindle" ? "Kindle" : "Chrome"));
+        auto *cover = new QTableWidgetItem(btn->property("kindleCover").toString().isEmpty()
+            ? "Not set (double-click)" : "Set (double-click to change)");
+        cover->setFlags(cover->flags() & ~Qt::ItemIsEditable);
+        cover->setData(Qt::UserRole, btn->property("kindleCover").toString());
+        if (!btn->property("kindleCover").toString().isEmpty())
+            cover->setToolTip(QString("<img src=\"data:image/png;base64,%1\">")
+                                  .arg(btn->property("kindleCover").toString()));
+        topicDetailsTable->setItem(row, 3, cover);
     }
     topicDetailsTable->setSortingEnabled(true);
     topicDetailsTable->sortItems(1, Qt::AscendingOrder);
@@ -2262,14 +2646,18 @@ QJsonObject MainWindow::topicDetailsFromTable() const
     {
         QTableWidgetItem *item = topicDetailsTable->item(row, 0);
         QTableWidgetItem *priority = topicDetailsTable->item(row, 1);
-        if (!item || !priority)
+        QTableWidgetItem *app = topicDetailsTable->item(row, 2);
+        QTableWidgetItem *book = topicDetailsTable->item(row, 3);
+        if (!item || !priority || !app || !book)
             return {};
         const QString name = item->text().trimmed();
         if (name.isEmpty() || names.contains(name.toCaseFolded()))
             return {};
         names.insert(name.toCaseFolded());
         details.insert(item->data(Qt::UserRole).toString(),
-                       QJsonObject{{"name", name}, {"priority", priority->data(Qt::EditRole).toInt()}});
+                       QJsonObject{{"name", name}, {"priority", priority->data(Qt::EditRole).toInt()},
+                                   {"app", app->text() == "Kindle" ? "Kindle" : "Chrome"},
+                                   {"cover", book->data(Qt::UserRole).toString()}});
     }
     return details;
 }
@@ -2283,7 +2671,11 @@ bool MainWindow::isValidTopicDetails(const QJsonObject &details) const
         const QJsonValue priority = detail.value("priority");
         if (!it.value().isObject() || !name.isString() || name.toString().trimmed().isEmpty()
             || !priority.isDouble() || priority.toDouble() != priority.toInt()
-            || priority.toInt() < 1 || priority.toInt() > 99)
+            || priority.toInt() < 1 || priority.toInt() > 99
+            || (detail.contains("app") && detail.value("app").toString() != "Chrome"
+                && detail.value("app").toString() != "Kindle")
+            || (detail.contains("cover") && (!detail.value("cover").isString()
+                                             || detail.value("cover").toString().size() > 2000000)))
             return false;
     }
     return true;
@@ -2306,6 +2698,8 @@ void MainWindow::applyTopicDetails(const QJsonObject &details)
         const int priority = detail.isEmpty() ? fallback.priority : detail.value("priority").toInt();
         btn->setProperty("displayName", name);
         btn->setProperty("priority", priority);
+        btn->setProperty("appTitle", detail.contains("app") ? detail.value("app").toString() : fallback.appTitle);
+        btn->setProperty("kindleCover", detail.value("cover").toString());
         btn->setText(formatButtonText(name));
         buttons.append(btn);
     }
