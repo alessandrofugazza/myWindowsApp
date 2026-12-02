@@ -1875,11 +1875,10 @@ void MainWindow::restoreIncompleteTopics()
 
 void MainWindow::setupTopicDetailsView()
 {
-    auto *optionsLayout = new QVBoxLayout(ui->optionsView);
-    ui->optionsViewContainer->setMaximumHeight(80);
-    optionsLayout->addWidget(ui->optionsViewContainer);
-
-    auto *group = new QGroupBox("Topic details", ui->optionsView);
+    auto *view = new QWidget(ui->viewsStack);
+    view->setObjectName("topicDetailsView");
+    auto *viewLayout = new QVBoxLayout(view);
+    auto *group = new QGroupBox("Topic details", view);
     auto *layout = new QVBoxLayout(group);
     layout->addWidget(new QLabel("Load from the cloud first. Double-click a name or priority to edit it, "
                                  "then save to the cloud.", group));
@@ -1928,7 +1927,13 @@ void MainWindow::setupTopicDetailsView()
     buttons->addWidget(saveTopicDetailsButton);
     buttons->addStretch();
     layout->addLayout(buttons);
-    optionsLayout->addWidget(group, 1);
+    viewLayout->addWidget(group);
+    ui->viewsStack->addWidget(view);
+    auto *action = ui->menuOptions->addAction("Edit Topics");
+    action->setObjectName("actionEditTopics");
+    connect(action, &QAction::triggered, this, [this, view]() {
+        ui->viewsStack->setCurrentWidget(view);
+    });
     connect(loadTopicDetailsButton, &QPushButton::clicked, this,
             [this]() { syncTopicsWithSupabase(false, true); });
     connect(saveTopicDetailsButton, &QPushButton::clicked, this,
