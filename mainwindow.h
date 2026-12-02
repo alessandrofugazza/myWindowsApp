@@ -137,14 +137,24 @@ private:
     QJsonObject topicDetailsFromTable() const;
     bool isValidTopicDetails(const QJsonObject &details) const;
     void applyTopicDetails(const QJsonObject &details);
-    void syncTopicsWithSupabase(bool save);
+    bool syncTopicsWithSupabase(bool save, bool automatic = false);
+    bool startCloudAuthentication(bool save, const QJsonObject &snapshot,
+                                  const QUrl &baseUrl, const QByteArray &apiKey);
+    bool requestSupabasePassword(bool save, const QJsonObject &snapshot,
+                                 const QUrl &baseUrl, const QByteArray &apiKey);
+    void authenticateSupabase(bool refresh, const QJsonObject &credentials, bool save,
+                              const QJsonObject &snapshot, const QUrl &baseUrl,
+                              const QByteArray &apiKey);
     void finishTopicSync(bool save, const QString &accessToken, const QString &userId,
                          const QJsonObject &snapshot, const QUrl &baseUrl,
                          const QByteArray &apiKey);
     void saveCloudSnapshot(const QString &accessToken, const QString &userId,
-                           const QJsonObject &snapshot, const QUrl &baseUrl,
+                           const QJsonObject &snapshot, const QJsonObject &expected,
+                           const QUrl &baseUrl,
                            const QByteArray &apiKey);
     void setCloudSyncBusy(bool busy);
+    QByteArray localSyncFingerprint() const;
+    void rememberSyncFingerprint(const QUrl &baseUrl, const QString &userId, const QByteArray &fingerprint);
 
     QNetworkAccessManager *networkManager = nullptr;
     QTableWidget *topicDetailsTable = nullptr;
@@ -157,6 +167,21 @@ private:
     bool topicDetailsLoaded = false;
     bool topicEditPending = false;
     QString topicDetailsUserId;
+    bool syncBusy = false;
+    bool automaticSync = false;
+    bool closeAfterSync = false;
+    bool allowClose = false;
+    bool cloudBaselineValid = false;
+    QJsonObject cloudBaseline;
+    QString cloudBaselineUserId;
+    QString cloudBaselineProject;
+    QByteArray pendingLocalFingerprint;
+    QJsonObject pendingSyncSnapshot;
+    QString authProject;
+    QString authUserId;
+    QByteArray refreshToken;
+    QString accessToken;
+    QDateTime accessTokenExpiry;
 
     QPushButton *getSelectedStudyButton() const;
 

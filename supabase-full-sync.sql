@@ -37,6 +37,7 @@ begin
         raise exception 'Invalid snapshot or unauthenticated user';
     end if;
 
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(current_user_id::text, 0));
     insert into public.mywindowsapp_topic_snapshots (user_id, topics, app_state)
     values (current_user_id, p_topics, p_app_state)
     on conflict (user_id) do update

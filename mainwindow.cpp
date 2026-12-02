@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "./ui_mainwindow.h"
 #include "Helpers/buttonhelpers.h"
+#include "Helpers/supabasecredential.h"
 #include "Models/studybutton.h"
 #include "Data/studybuttonrepository.h"
 
@@ -31,6 +32,7 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -61,6 +63,13 @@
 
 namespace {
 constexpr int kTaskIntervalMinutes = 25;
+
+QString credentialTarget(const QUrl &baseUrl)
+{
+    const QByteArray hash = QCryptographicHash::hash(baseUrl.toString().toUtf8(),
+                                                      QCryptographicHash::Sha256).toHex();
+    return QStringLiteral("myWindowsApp/Supabase/") + QString::fromLatin1(hash);
+}
 
 class PriorityDelegate : public QStyledItemDelegate
 {
@@ -416,6 +425,7 @@ MainWindow::MainWindow(QWidget *parent)
                 checkTaskWithChance();
             });
     taskTimer->start(1000);
+    QTimer::singleShot(0, this, [this]() { syncTopicsWithSupabase(false, true); });
 }
 
 // *****************************************************************************************************************
@@ -1070,8 +1080,35 @@ void MainWindow::onTaskIsDoneBtnClicked()
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (allowClose)
+    {
+        writeSettings();
+        QMainWindow::closeEvent(event);
+        return;
+    }
+    event->ignore();
+    if (syncBusy)
+    {
+        QMessageBox::information(this, "Cloud sync", "Wait for the current cloud sync to finish before closing.");
+        return;
+    }
+    if (!cloudBaselineValid || ui->devModeCheckBox->isChecked())
+    {
+        if (QMessageBox::warning(this, "Cloud sync",
+                "The cloud was not loaded successfully or dev mode is enabled. "
+                "Close without saving to the cloud? Unsaved topic edits will be lost.",
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+        {
+            allowClose = true;
+            writeSettings();
+            QMainWindow::closeEvent(event);
+        }
+        return;
+    }
     writeSettings();
-    QMainWindow::closeEvent(event);
+    closeAfterSync = true;
+    if (!syncTopicsWithSupabase(true, true))
+        closeAfterSync = false;
 }
 
 void MainWindow::onReopenLastTopicBtnClicked()
@@ -2258,19 +2295,46 @@ bool MainWindow::applyAppState(const QJsonObject &state)
 
 void MainWindow::setCloudSyncBusy(bool busy)
 {
+    syncBusy = busy;
+    if (!busy)
+        closeAfterSync = false;
     saveAllToCloudButton->setEnabled(!busy);
     loadAllFromCloudButton->setEnabled(!busy);
     topicDetailsTable->setEnabled(!busy);
 }
 
-void MainWindow::syncTopicsWithSupabase(bool save)
+QByteArray MainWindow::localSyncFingerprint() const
 {
+    QJsonObject state = appStateSnapshot();
+    QSettings settings;
+    if (settings.contains("studyButtons/order"))
+        state.insert("order", QJsonArray::fromStringList(settings.value("studyButtons/order").toStringList()));
+    const QJsonObject local{{"topics", topicSnapshot()}, {"app_state", state}};
+    return QCryptographicHash::hash(QJsonDocument(local).toJson(QJsonDocument::Compact),
+                                    QCryptographicHash::Sha256).toHex();
+}
+
+void MainWindow::rememberSyncFingerprint(const QUrl &baseUrl, const QString &userId, const QByteArray &fingerprint)
+{
+    QSettings settings;
+    settings.setValue("cloudSync/project", baseUrl.toString());
+    settings.setValue("cloudSync/userId", userId);
+    settings.setValue("cloudSync/localFingerprint", fingerprint);
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        QMessageBox::warning(this, "Cloud sync", "Cloud data was synchronized, but its local sync marker could not be saved.");
+}
+
+bool MainWindow::syncTopicsWithSupabase(bool save, bool automatic)
+{
+    if (syncBusy)
+        return false;
     if (!applyPendingTopicEdits())
-        return;
+        return false;
     if (ui->devModeCheckBox->isChecked())
     {
         QMessageBox::warning(this, "Cloud sync", "Disable dev mode before saving or loading topics.");
-        return;
+        return false;
     }
 
     QString urlValue = qEnvironmentVariable("SUPABASE_URL");
@@ -2285,7 +2349,7 @@ void MainWindow::syncTopicsWithSupabase(bool save)
             if (config.status() != QSettings::NoError)
             {
                 QMessageBox::warning(this, "Cloud sync", "Could not read the .env file: " + path);
-                return;
+                return false;
             }
             if (urlValue.isEmpty())
                 urlValue = config.value("SUPABASE_URL").toString();
@@ -2301,7 +2365,7 @@ void MainWindow::syncTopicsWithSupabase(bool save)
         QMessageBox::warning(this, "Cloud sync",
                              "Set SUPABASE_URL and SUPABASE_ANON_KEY in a .env file "
                              "next to the executable, or in the run environment.");
-        return;
+        return false;
     }
 
     const QJsonObject snapshot = cloudSnapshot();
@@ -2309,39 +2373,22 @@ void MainWindow::syncTopicsWithSupabase(bool save)
         || !isValidTopicDetails(snapshot.value("details").toObject()))
     {
         QMessageBox::warning(this, "Topic details", "Each topic needs a unique, non-empty name.");
-        return;
+        return false;
     }
     if (save && !isValidAppState(snapshot.value("app_state").toObject()))
     {
         QMessageBox::warning(this, "Cloud sync", "The current app state is invalid and cannot be saved.");
-        return;
+        return false;
     }
-    const QString warning = save
-        ? "Replace the cloud data with the current topics, notes and app state?"
-        : "Replace the current topics, notes and app state with the saved cloud data?";
-    if (QMessageBox::question(this, "Cloud sync", warning,
-                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
-        != QMessageBox::Yes)
-        return;
-
-    bool ok = false;
-    const QString email = QInputDialog::getText(this, "Supabase sign in", "Email:",
-                                                QLineEdit::Normal, QString(), &ok).trimmed();
-    if (!ok)
-        return;
-    if (email.isEmpty())
+    if (!automatic)
     {
-        QMessageBox::warning(this, "Supabase sign in", "Enter an email address.");
-        return;
-    }
-    const QString password = QInputDialog::getText(this, "Supabase sign in", "Password:",
-                                                   QLineEdit::Password, QString(), &ok);
-    if (!ok)
-        return;
-    if (password.isEmpty())
-    {
-        QMessageBox::warning(this, "Supabase sign in", "Enter a password.");
-        return;
+        const QString warning = save
+            ? "Replace the cloud data with the current topics, notes and app state?"
+            : "Replace the current topics, notes and app state with the saved cloud data?";
+        if (QMessageBox::question(this, "Cloud sync", warning,
+                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+            != QMessageBox::Yes)
+            return false;
     }
 
     {
@@ -2350,23 +2397,105 @@ void MainWindow::syncTopicsWithSupabase(bool save)
         if (settings.status() != QSettings::NoError)
         {
             QMessageBox::warning(this, "Cloud sync", "Local settings could not be read or saved.");
-            return;
+            return false;
         }
     }
+    automaticSync = automatic;
+    if (automatic && !save)
+        cloudBaselineValid = false;
+    pendingSyncSnapshot = snapshot;
+    pendingLocalFingerprint = localSyncFingerprint();
     setCloudSyncBusy(true);
+    if (!startCloudAuthentication(save, snapshot, baseUrl, apiKey))
+    {
+        setCloudSyncBusy(false);
+        return false;
+    }
+    return true;
+}
+
+bool MainWindow::requestSupabasePassword(bool save, const QJsonObject &snapshot,
+                                         const QUrl &baseUrl, const QByteArray &apiKey)
+{
+    bool ok = false;
+    const QString email = QInputDialog::getText(this, "Supabase sign in", "Email:",
+                                                QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok)
+        return false;
+    if (email.isEmpty())
+    {
+        QMessageBox::warning(this, "Supabase sign in", "Enter an email address.");
+        return false;
+    }
+    const QString password = QInputDialog::getText(this, "Supabase sign in", "Password:",
+                                                   QLineEdit::Password, QString(), &ok);
+    if (!ok)
+        return false;
+    if (password.isEmpty())
+    {
+        QMessageBox::warning(this, "Supabase sign in", "Enter a password.");
+        return false;
+    }
+    authenticateSupabase(false, QJsonObject{{"email", email}, {"password", password}},
+                         save, snapshot, baseUrl, apiKey);
+    return true;
+}
+
+bool MainWindow::startCloudAuthentication(bool save, const QJsonObject &snapshot,
+                                          const QUrl &baseUrl, const QByteArray &apiKey)
+{
+    const QString project = baseUrl.toString();
+    if (authProject != project)
+    {
+        authProject = project;
+        accessToken.clear();
+        refreshToken.clear();
+        authUserId.clear();
+        accessTokenExpiry = {};
+        cloudBaselineValid = false;
+    }
+    if (!accessToken.isEmpty() && !authUserId.isEmpty()
+        && accessTokenExpiry > QDateTime::currentDateTimeUtc().addSecs(60))
+    {
+        finishTopicSync(save, accessToken, authUserId, snapshot, baseUrl, apiKey);
+        return true;
+    }
+    if (refreshToken.isEmpty())
+    {
+        unsigned long error = 0;
+        const CredentialReadResult result = readSupabaseRefreshToken(credentialTarget(baseUrl), refreshToken, error);
+        if (result == CredentialReadResult::Error)
+        {
+            QMessageBox::warning(this, "Supabase sign in",
+                                 QString("Windows Credential Manager could not read the saved sign-in (error %1).").arg(error));
+            return false;
+        }
+    }
+    if (!refreshToken.isEmpty())
+    {
+        authenticateSupabase(true, QJsonObject{{"refresh_token", QString::fromUtf8(refreshToken)}},
+                             save, snapshot, baseUrl, apiKey);
+        return true;
+    }
+    return requestSupabasePassword(save, snapshot, baseUrl, apiKey);
+}
+
+void MainWindow::authenticateSupabase(bool refresh, const QJsonObject &credentials, bool save,
+                                     const QJsonObject &snapshot, const QUrl &baseUrl,
+                                     const QByteArray &apiKey)
+{
     QUrl url = baseUrl;
     url.setPath("/auth/v1/token");
     QUrlQuery query;
-    query.addQueryItem("grant_type", "password");
+    query.addQueryItem("grant_type", refresh ? "refresh_token" : "password");
     url.setQuery(query);
     QNetworkRequest request(url);
     request.setRawHeader("apikey", apiKey);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(30000);
-    const QJsonObject credentials{{"email", email}, {"password", password}};
     QNetworkReply *reply = networkManager->post(request, QJsonDocument(credentials).toJson());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, baseUrl, apiKey]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, save, snapshot, baseUrl, apiKey, refresh]() {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         const QString error = reply->errorString();
@@ -2376,7 +2505,18 @@ void MainWindow::syncTopicsWithSupabase(bool save)
         const QJsonObject auth = document.object();
         const QString token = auth.value("access_token").toString();
         const QString userId = auth.value("user").toObject().value("id").toString();
-        if (!succeeded || token.isEmpty() || userId.isEmpty())
+        const QByteArray nextRefreshToken = auth.value("refresh_token").toString().toUtf8();
+        const int expiresIn = auth.value("expires_in").toInt();
+        if (!succeeded && refresh && (status == 400 || status == 401))
+        {
+            refreshToken.clear();
+            accessToken.clear();
+            QMessageBox::information(this, "Supabase sign in", "The saved session expired. Sign in again.");
+            if (!requestSupabasePassword(save, snapshot, baseUrl, apiKey))
+                setCloudSyncBusy(false);
+            return;
+        }
+        if (!succeeded || token.isEmpty() || userId.isEmpty() || nextRefreshToken.isEmpty() || expiresIn <= 0)
         {
             setCloudSyncBusy(false);
             QMessageBox::warning(this, "Supabase sign in",
@@ -2384,6 +2524,15 @@ void MainWindow::syncTopicsWithSupabase(bool save)
                                            : QString("Sign in failed (HTTP %1): %2").arg(status).arg(error));
             return;
         }
+        accessToken = token;
+        authUserId = userId;
+        refreshToken = nextRefreshToken;
+        accessTokenExpiry = QDateTime::currentDateTimeUtc().addSecs(expiresIn);
+        unsigned long credentialError = 0;
+        if (!writeSupabaseRefreshToken(credentialTarget(baseUrl), refreshToken, credentialError))
+            QMessageBox::warning(this, "Supabase sign in",
+                                 QString("Sign-in succeeded, but Windows Credential Manager could not remember it (error %1).")
+                                     .arg(credentialError));
         finishTopicSync(save, token, userId, snapshot, baseUrl, apiKey);
     });
 }
@@ -2472,6 +2621,23 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
                 QMessageBox::warning(this, "Cloud sync", "Topic details belong to a different account. Load with this account before saving.");
                 return;
             }
+            if (automaticSync && (!cloudBaselineValid || cloudBaselineUserId != userId
+                                  || cloudBaselineProject != baseUrl.toString()))
+            {
+                setCloudSyncBusy(false);
+                QMessageBox::warning(this, "Cloud sync", "Cloud data was not loaded for this account. Nothing was saved.");
+                return;
+            }
+            if (cloudBaselineValid && cloudBaselineUserId == userId
+                && cloudBaselineProject == baseUrl.toString() && cloud != cloudBaseline
+                && QMessageBox::question(this, "Cloud sync",
+                    "Cloud data changed on another computer since it was loaded. "
+                    "Replace it with this computer's data?",
+                    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            {
+                setCloudSyncBusy(false);
+                return;
+            }
             if (hasDetails && !topicDetailsLoaded
                 && QMessageBox::question(this, "Cloud sync",
                     "This account has saved topic details that have not been loaded in this session. "
@@ -2522,7 +2688,7 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
                 currentState.insert("order", order);
                 toSave.insert("app_state", currentState);
             }
-            saveCloudSnapshot(accessToken, userId, toSave, baseUrl, apiKey);
+            saveCloudSnapshot(accessToken, userId, toSave, cloud, baseUrl, apiKey);
             return;
         }
         if (ui->devModeCheckBox->isChecked() || cloudSnapshot() != snapshot)
@@ -2534,9 +2700,32 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
         }
         if (!hasTopics && !hasDetails)
         {
+            cloudBaseline = cloud;
+            cloudBaselineValid = true;
+            cloudBaselineUserId = userId;
+            cloudBaselineProject = baseUrl.toString();
+            topicDetailsLoaded = true;
+            topicDetailsUserId = userId;
             setCloudSyncBusy(false);
-            QMessageBox::information(this, "Cloud sync", "No cloud data exists for this account.");
+            if (!automaticSync)
+                QMessageBox::information(this, "Cloud sync", "No cloud data exists for this account.");
             return;
+        }
+        if (automaticSync)
+        {
+            QSettings settings;
+            const bool localIsSynced = settings.value("cloudSync/project").toString() == baseUrl.toString()
+                && settings.value("cloudSync/userId").toString() == userId
+                && settings.value("cloudSync/localFingerprint").toByteArray() == pendingLocalFingerprint;
+            if (!localIsSynced
+                && QMessageBox::question(this, "Cloud sync",
+                    "This computer may have local changes that were not saved to the cloud. "
+                    "Replace its current data with the cloud data?",
+                    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            {
+                setCloudSyncBusy(false);
+                return;
+            }
         }
 
         QSettings settings;
@@ -2574,6 +2763,11 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
             QMessageBox::warning(this, "Cloud sync", "Notes were loaded, but app state could not be saved to local settings.");
             return;
         }
+        cloudBaseline = cloud;
+        cloudBaselineValid = true;
+        cloudBaselineUserId = userId;
+        cloudBaselineProject = baseUrl.toString();
+        rememberSyncFingerprint(baseUrl, userId, localSyncFingerprint());
         setCloudSyncBusy(false);
         if (!hasState)
         {
@@ -2585,17 +2779,18 @@ void MainWindow::finishTopicSync(bool save, const QString &accessToken, const QS
         }
         else if (!hasDetails)
             QMessageBox::information(this, "Cloud sync", "Cloud data loaded. No topic details were saved, so built-in defaults are shown.");
-        else
+        else if (!automaticSync)
             QMessageBox::information(this, "Cloud sync", "All cloud data loaded.");
     });
 }
 
 void MainWindow::saveCloudSnapshot(const QString &accessToken, const QString &userId,
-                                   const QJsonObject &snapshot, const QUrl &baseUrl,
+                                   const QJsonObject &snapshot, const QJsonObject &expected,
+                                   const QUrl &baseUrl,
                                    const QByteArray &apiKey)
 {
     QUrl url(baseUrl);
-    url.setPath("/rest/v1/rpc/mywindowsapp_save_snapshot");
+    url.setPath("/rest/v1/rpc/mywindowsapp_save_snapshot_if_unchanged");
     QNetworkRequest request(url);
     request.setRawHeader("apikey", apiKey);
     request.setRawHeader("Authorization", "Bearer " + accessToken.toUtf8());
@@ -2604,23 +2799,53 @@ void MainWindow::saveCloudSnapshot(const QString &accessToken, const QString &us
     request.setTransferTimeout(30000);
     const QJsonObject args{{"p_topics", snapshot.value("topics")},
                            {"p_app_state", snapshot.value("app_state")},
-                           {"p_details", snapshot.value("details")}};
+                           {"p_details", snapshot.value("details")},
+                           {"p_expected", expected}};
     QNetworkReply *reply = networkManager->post(request, QJsonDocument(args).toJson());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, snapshot, userId]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, snapshot, userId, baseUrl]() {
+        const bool shouldClose = closeAfterSync;
         setCloudSyncBusy(false);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
         const QString error = reply->errorString();
         const bool succeeded = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
         reply->deleteLater();
         if (!succeeded)
         {
+            const QString serverMessage = QJsonDocument::fromJson(body).object().value("message").toString();
+            if (serverMessage == "MYWINDOWSAPP_SYNC_CONFLICT")
+            {
+                QMessageBox::warning(this, "Cloud sync",
+                                     "Cloud data changed during the save. Nothing was overwritten; retry to review the conflict.");
+                return;
+            }
+            const QString hint = status == 404 ? "\nRun supabase-auto-sync.sql if you have not already done so." : QString();
             QMessageBox::warning(this, "Cloud sync",
-                                 QString("Cloud save failed (HTTP %1): %2").arg(status).arg(error));
+                                 QString("Cloud save failed (HTTP %1): %2%3").arg(status).arg(error).arg(hint));
             return;
         }
+        const bool changedDuringSave = cloudSnapshot() != pendingSyncSnapshot;
         loadedTopicDetails = snapshot.value("details").toObject();
         topicDetailsLoaded = true;
         topicDetailsUserId = userId;
-        QMessageBox::information(this, "Cloud sync", "All data saved. Changes made during the request were not included.");
+        cloudBaseline = QJsonObject{{"topics", snapshot.value("topics")},
+                                    {"app_state", snapshot.value("app_state")},
+                                    {"details", snapshot.value("details")}};
+        cloudBaselineValid = true;
+        cloudBaselineUserId = userId;
+        cloudBaselineProject = baseUrl.toString();
+        rememberSyncFingerprint(baseUrl, userId, pendingLocalFingerprint);
+        if (shouldClose && changedDuringSave)
+        {
+            QMessageBox::warning(this, "Cloud sync", "Data changed during the save. The app remains open; close again to save those changes.");
+            return;
+        }
+        if (shouldClose)
+        {
+            allowClose = true;
+            close();
+        }
+        else if (!automaticSync)
+            QMessageBox::information(this, "Cloud sync", "All data saved. Changes made during the request were not included.");
     });
 }

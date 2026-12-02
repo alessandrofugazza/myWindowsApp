@@ -15,6 +15,8 @@ qt_add_executable(myWindowsApp
     mainwindow.ui
     Helpers/buttonhelpers.h
     Helpers/buttonhelpers.cpp
+    Helpers/supabasecredential.h
+    Helpers/supabasecredential.cpp
     Models/studybutton.h
     Data/studybuttonrepository.h
     Data/studybuttonrepository.cpp
@@ -29,6 +31,7 @@ target_link_libraries(myWindowsApp
         Qt::Core
         Qt::Widgets
         Qt::Network
+        Advapi32
 )
 
 install(TARGETS myWindowsApp
